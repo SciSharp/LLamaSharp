@@ -40,16 +40,16 @@ namespace LLama.Unittest
         }
 
         /// <summary>
-        /// Check sizes measured from the v1.0.0 headers on 64-bit and 32-bit builds.
+        /// Check sizes measured from the v1.1.1 headers on 64-bit and 32-bit builds.
         /// </summary>
         [Theory]
         [InlineData(typeof(LLamaModelParams), 80, 52)]
         [InlineData(typeof(LLamaContextParams), 176, 136)]
-        [InlineData(typeof(LLamaModelQuantizeParams), 64, 44)]
+        [InlineData(typeof(LLamaModelQuantizeParams), 136, 88)]
         [InlineData(typeof(LLamaPerfContextTimings), 56, 56)]
         [InlineData(typeof(NativeApi.mtmd_context_params), 96, 60)]
-        [InlineData(typeof(NativeApi.mtmd_helper_init_opt), 32, 24)]
-        [InlineData(typeof(NativeApi.mtmd_helper_video_init_params), 32, 24)]
+        [InlineData(typeof(NativeApi.mtmd_helper_init_opt), 40, 24)]
+        [InlineData(typeof(NativeApi.mtmd_helper_video_init_params), 40, 24)]
         public void ParameterSizesMatchNative(Type type, int size64, int size32)
         {
             Assert.Equal(IntPtr.Size == 8 ? size64 : size32, Marshal.SizeOf(type));
@@ -72,6 +72,10 @@ namespace LLama.Unittest
         [InlineData(typeof(LLamaContextParams), "samplers", 152, 124)]
         [InlineData(typeof(LLamaContextParams), "ctx_other", 168, 132)]
         [InlineData(typeof(LLamaModelQuantizeParams), "max_buf_size", 56, 40)]
+        [InlineData(typeof(LLamaModelQuantizeParams), "activations", 64, 44)]
+        [InlineData(typeof(LLamaModelQuantizeParams), "target_bpw", 88, 56)]
+        [InlineData(typeof(LLamaModelQuantizeParams), "target_size", 96, 64)]
+        [InlineData(typeof(LLamaModelQuantizeParams), "abort_callback_data", 128, 84)]
         [InlineData(typeof(LLamaPerfContextTimings), "n_reallocs_same", 44, 44)]
         [InlineData(typeof(LLamaPerfContextTimings), "n_reallocs_diff", 48, 48)]
         [InlineData(typeof(NativeApi.mtmd_context_params), "device", 8, 4)]
@@ -80,6 +84,7 @@ namespace LLama.Unittest
         [InlineData(typeof(NativeApi.mtmd_context_params), "batch_max_tokens", 72, 48)]
         [InlineData(typeof(NativeApi.mtmd_helper_video_init_params), "timestamp_interval_ms", 16, 8)]
         [InlineData(typeof(NativeApi.mtmd_helper_video_init_params), "no_soundtrack", 24, 16)]
+        [InlineData(typeof(NativeApi.mtmd_helper_video_init_params), "decoder", 32, 20)]
         [InlineData(typeof(LLamaSamplerINative), "BackendReset", 80, 40)]
         [InlineData(typeof(LLamaSamplerINative), "CopyState", 88, 44)]
         public void ParameterOffsetsMatchNative(Type type, string field, int offset64, int offset32)
