@@ -361,6 +361,11 @@ public static partial class NativeApi
         /// Whether to omit the soundtrack.
         /// </summary>
         [MarshalAs(UnmanagedType.I1)] public bool no_soundtrack;
+
+        /// <summary>
+        /// Optional custom video decoder, or null to use the built-in ffmpeg decoder.
+        /// </summary>
+        public IntPtr /* const mtmd_helper_video_decoder* */ decoder;
     }
 
     /// <summary>
