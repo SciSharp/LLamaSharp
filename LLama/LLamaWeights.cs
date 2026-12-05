@@ -136,6 +136,83 @@ namespace LLama
             }
         }
 
+        /// <summary>
+        /// Load weights from multiple split files into memory (supports custom naming schemes and sidecar shards such as PLE/Engram files).
+        /// The paths must be provided in the correct order.
+        /// </summary>
+        /// <param name="params">Parameters to use to load the model.</param>
+        /// <param name="modelPaths">Ordered paths to the GGUF split files.</param>
+        /// <returns></returns>
+        public static LLamaWeights LoadFromSplits(IModelParams @params, IReadOnlyList<string> modelPaths)
+        {
+            using var pin = @params.ToLlamaModelParams(out var lparams);
+            var weights = SafeLlamaModelHandle.LoadFromSplits(modelPaths, lparams);
+            return new LLamaWeights(weights);
+        }
+
+        /// <summary>
+        /// Load weights from multiple split files into memory asynchronously (supports custom naming schemes and sidecar shards such as PLE/Engram files).
+        /// The paths must be provided in the correct order.
+        /// </summary>
+        /// <param name="params">Parameters to use to load the model.</param>
+        /// <param name="modelPaths">Ordered paths to the GGUF split files.</param>
+        /// <param name="token">A cancellation token that can interrupt model loading.</param>
+        /// <param name="progressReporter">Receives progress updates as the model loads (0 to 1).</param>
+        /// <returns></returns>
+        /// <exception cref="LoadWeightsFailedException">Thrown if weights failed to load for any reason. e.g. Invalid file format or loading cancelled.</exception>
+        /// <exception cref="OperationCanceledException">Thrown if the cancellation token is cancelled.</exception>
+        public static async Task<LLamaWeights> LoadFromSplitsAsync(IModelParams @params, IReadOnlyList<string> modelPaths, CancellationToken token = default, IProgress<float>? progressReporter = null)
+        {
+            if (modelPaths is null)
+                throw new ArgumentNullException(nameof(modelPaths));
+            if (modelPaths.Count == 0)
+                throw new ArgumentException("At least one model path must be provided.", nameof(modelPaths));
+
+            // Copy paths before entering the background task so external mutations cannot affect loading.
+            var paths = new string[modelPaths.Count];
+            for (var i = 0; i < modelPaths.Count; i++)
+                paths[i] = modelPaths[i];
+
+            using (@params.ToLlamaModelParams(out var lparams))
+            {
+#if !NETSTANDARD2_0
+            if (token.CanBeCanceled || progressReporter != null)
+            {
+                var internalCallback = lparams.progress_callback;
+                lparams.progress_callback = (progress, ctx) =>
+                {
+                    progressReporter?.Report(Math.Clamp(progress, 0, 1));
+
+                    if (internalCallback != null && !internalCallback(progress, ctx))
+                        return false;
+
+                    if (token.IsCancellationRequested)
+                        return false;
+
+                    return true;
+                };
+            }
+#endif
+
+                var model = await Task.Run(() =>
+                {
+                    try
+                    {
+                        var weights = SafeLlamaModelHandle.LoadFromSplits(paths, lparams);
+                        progressReporter?.Report(1);
+                        return new LLamaWeights(weights);
+                    }
+                    catch (LoadWeightsFailedException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        throw;
+                    }
+                }, token);
+
+                return model;
+            }
+        }
+
         /// <inheritdoc />
         public void Dispose()
         {
