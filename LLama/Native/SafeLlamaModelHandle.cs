@@ -161,6 +161,66 @@ namespace LLama.Native
         }
 
         /// <summary>
+        /// Load a model from multiple split files into memory (supports custom naming schemes and sidecar shards such as PLE/Engram files).
+        /// The paths must be provided in the correct order.
+        /// </summary>
+        /// <param name="modelPaths">Ordered paths to the GGUF split files.</param>
+        /// <param name="lparams">Native model parameters.</param>
+        /// <returns></returns>
+        /// <exception cref="ArgumentNullException"></exception>
+        /// <exception cref="ArgumentException"></exception>
+        /// <exception cref="InvalidOperationException"></exception>
+        /// <exception cref="LoadWeightsFailedException"></exception>
+        public static SafeLlamaModelHandle LoadFromSplits(IReadOnlyList<string> modelPaths, LLamaModelParams lparams)
+        {
+            if (modelPaths is null)
+                throw new ArgumentNullException(nameof(modelPaths));
+            if (modelPaths.Count == 0)
+                throw new ArgumentException("At least one model path must be provided.", nameof(modelPaths));
+
+            // Validate every split file upfront for clear C# exceptions instead of native access violations.
+            foreach (var modelPath in modelPaths)
+            {
+                if (string.IsNullOrWhiteSpace(modelPath))
+                    throw new ArgumentException("Model path cannot be null or empty.", nameof(modelPaths));
+
+                using (var fs = new FileStream(modelPath, FileMode.Open, FileAccess.Read))
+                    if (!fs.CanRead)
+                        throw new InvalidOperationException($"Model file '{modelPath}' is not readable");
+            }
+
+            unsafe
+            {
+                var pinned = new PinnedUtf8String?[modelPaths.Count];
+                var ptrs = new byte*[modelPaths.Count];
+                try
+                {
+                    for (var i = 0; i < modelPaths.Count; i++)
+                    {
+                        var p = PinnedUtf8String.Create(modelPaths[i])
+                            ?? throw new ArgumentException("Model path cannot be null.", nameof(modelPaths));
+                        pinned[i] = p;
+                        ptrs[i] = (byte*)p.Pointer;
+                    }
+
+                    fixed (byte** pathsPtr = ptrs)
+                    {
+                        var handle = llama_model_load_from_splits(pathsPtr, (nuint)modelPaths.Count, lparams);
+                        if (handle.IsInvalid)
+                            throw new LoadWeightsFailedException(string.Join(", ", modelPaths));
+
+                        return handle;
+                    }
+                }
+                finally
+                {
+                    for (var i = 0; i < pinned.Length; i++)
+                        pinned[i]?.Dispose();
+                }
+            }
+        }
+
+        /// <summary>
         /// Save this model to a file
         /// </summary>
         /// <param name="modelPath"></param>
@@ -199,10 +259,12 @@ namespace LLama.Native
         /// Load a model from multiple splits (support custom naming scheme)
         /// The paths must be in the correct order
         /// </summary>
+        /// <param name="paths"></param>
+        /// <param name="nPaths"></param>
+        /// <param name="params"></param>
         /// <returns></returns>
         [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-        //todo: support llama_model_load_from_splits
-        private static extern unsafe SafeLlamaModelHandle llama_model_load_from_splits(char** paths, nuint nPaths, LLamaModelParams @params);
+        private static extern unsafe SafeLlamaModelHandle llama_model_load_from_splits(byte** paths, nuint nPaths, LLamaModelParams @params);
 
         /// <summary>
         /// Apply a LoRA adapter to a loaded model
