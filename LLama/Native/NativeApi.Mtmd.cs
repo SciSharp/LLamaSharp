@@ -489,47 +489,68 @@ public static partial class NativeApi
     
     /*
      * //
-       // video input helpers (requires ffmpeg/ffprobe installed on the system)
+       // video input helpers (requires ffmpeg/ffprobe installed on the system, or a mtmd_helper_video_decoder)
        // the notion of video only exists at the helper level, it is not visible to the core mtmd library
        //
        // NOTE: this implementation is model-agnostic, it can be used with any vision-capable model
        //       however, it may not be accurate for some specific models
        //       (this is expected for now, to keep the implementation simple)
        //
-       
+
+       // Added in v1.1.1, not yet wrapped
+       struct mtmd_helper_video_stream_info {
+           uint32_t width;    // as displayed (rotation and pixel aspect ratio applied)
+           uint32_t height;
+           float    fps;
+           int32_t  n_frames; // -1 if unknown
+           float    duration; // in seconds, -1 if unknown
+       };
+
+       // Video decoder: the built-in one runs ffmpeg/ffprobe (MTMD_VIDEO), an application can provide its own.
+       // Call order: open, start, read_audio, read_frame..., close
+       struct mtmd_helper_video_decoder {
+           void * (*open)(void * user_data, const char * path, const unsigned char * buf, size_t len,
+                          struct mtmd_helper_video_stream_info * info);
+           bool (*start)(void * state, uint32_t width, uint32_t height, float fps, bool * fps_picked);
+           bool (*read_frame)(void * state, unsigned char * rgb, uint32_t width, uint32_t height);
+           const float * (*read_audio)(void * state, int sample_rate, size_t * n_samples);
+           void (*close)(void * state);
+           void * user_data;
+       };
+
        struct mtmd_helper_video_info {
            uint32_t width;
            uint32_t height;
            float    fps;      // effective fps (fps_target if set, else original video fps)
            int32_t  n_frames; // estimated total frames at effective fps (-1 if unknown)
        };
-       
+
        struct mtmd_helper_video_init_params {
            float fps_target;            // desired output fps; <= 0 means use the video's native fps, defaulted to 4.0f
            const char * ffmpeg_bin_dir; // directory containing ffmpeg/ffprobe binaries; NULL means search PATH
            int64_t timestamp_interval_ms; // interval for adding timestamp as text chunk (example: "[10m50.5s]"); <= 0 means no timestamp, defaulted to 5000ms
+           bool no_soundtrack;          // frames only, also for models that hear the soundtrack of a video (LFM3-Omni)
+           const struct mtmd_helper_video_decoder * decoder; // NULL means ffmpeg (requires MTMD_VIDEO)
            // TODO @ngxson : allow "placeholder" bitmap output for counting tokens
        };
-       
+
        MTMD_API struct mtmd_helper_video_init_params mtmd_helper_video_init_params_default(void);
-       
-       // returns NULL on failure (ffprobe not found, file unreadable, etc.)
+
+       // returns NULL on failure (no decoder, ffprobe not found, file unreadable, etc.)
        MTMD_API mtmd_helper_video * mtmd_helper_video_init(
-                           struct mtmd_context * mctx,
+                           const struct mtmd_context * mctx,
                            const char * path,
                            struct mtmd_helper_video_init_params params);
-       
+
        // Same as mtmd_helper_video_init(), but reads from an in-memory buffer.
-       // The buffer is copied internally; the caller does not need to keep it alive.
-       // Note: pipe input is not seekable, so seeking will use output-side seeking
-       // (ffmpeg decodes and discards frames up to the target position).
+       // The caller does not need to keep the buffer alive.
        MTMD_API mtmd_helper_video * mtmd_helper_video_init_from_buf(
-                           struct mtmd_context * mctx,
+                           const struct mtmd_context * mctx,
                            const unsigned char * buf, size_t len,
                            struct mtmd_helper_video_init_params params);
        MTMD_API void mtmd_helper_video_free(mtmd_helper_video * ctx);
        MTMD_API struct mtmd_helper_video_info mtmd_helper_video_get_info(const mtmd_helper_video * ctx);
-       
+
        // Read the next item from the video stream; exactly one of out_bitmap or out_text is set per call.
        // *out_bitmap - heap-allocated; caller must free with mtmd_bitmap_free()
        // *out_text   - heap-allocated (always via strdup/malloc); caller must free with free()
@@ -540,13 +561,45 @@ public static partial class NativeApi
      */
 
     /*
-     * // Bitmap and chunk helpers (added in v0.9.0, not yet wrapped)
+     * // Media metadata helper (added in v1.1.1, not yet wrapped)
+       enum mtmd_helper_media_type {
+           MTMD_HELPER_MEDIA_TYPE_UNKNOWN,
+           MTMD_HELPER_MEDIA_TYPE_IMAGE,
+           MTMD_HELPER_MEDIA_TYPE_AUDIO,
+           MTMD_HELPER_MEDIA_TYPE_VIDEO,
+       };
+
+       struct mtmd_helper_media_meta {
+           enum mtmd_helper_media_type type;
+           uint32_t width;       // image, video (frame size)
+           uint32_t height;
+           int32_t  sample_rate; // audio, at the source rate
+           float    duration;    // audio, video: in seconds, -1 if unknown
+           int32_t  n_frames;    // video: -1 if unknown
+       };
+       typedef struct mtmd_helper_media_meta mtmd_helper_media_meta;
+
+       // metadata of a media file in a buffer, the same formats as mtmd_helper_bitmap_init_from_buf()
+       // only the headers are read (ffprobe or opt.video_params.decoder for video), nothing is decoded
+       // returns 0 on success, 1 if the format is not recognized
+       // this function is thread-safe
+       MTMD_API int32_t mtmd_helper_get_media_meta(
+                           const unsigned char * buf, size_t len,
+                           struct mtmd_helper_init_opt opt,
+                           struct mtmd_helper_media_meta * out);
+     */
+
+    /*
+     * // Bitmap and chunk helpers (added in v0.9.0 / updated in v1.1.1, not yet wrapped)
        MTMD_API bool                  mtmd_bitmap_is_voice   (const mtmd_bitmap * bitmap);
 
        // on a frame: video frames must be both mergeable and is_video
        // on a lazy bitmap: the expanded chunks are one video, wrapped by the model's video begin/end tokens
        //                   with MTMD_VIDEO_TEMPLATE_LFM3_OMNI, its audio bitmaps are the pieces of one soundtrack, in order
        MTMD_API void         mtmd_bitmap_set_is_video(mtmd_bitmap * bitmap, bool is_video);
+
+       // transcript of an audio bitmap is optional, some TTS models use it to clone the speaker voice more closely (--tts-speaker-text) (added in v1.1.1)
+       MTMD_API void         mtmd_bitmap_set_transcript(mtmd_bitmap * bitmap, const char * transcript);
 
        // similar to mtmd_input_chunk_copy, but returns a placeholder chunk
        MTMD_API mtmd_input_chunk * mtmd_input_chunk_get_placeholder(const mtmd_input_chunk * chunk);
@@ -671,7 +724,7 @@ public static partial class NativeApi
      */
 
     /*
-     * // Audio generation API (added in v0.9.0, not yet wrapped)
+     * // Audio generation API (added in v0.9.0 / updated in v1.1.1, not yet wrapped)
        // represent the pipeline type
        enum mtmd_gen_audio_type {
            MTMD_GEN_AUDIO_TYPE_NONE, // not supported
@@ -681,11 +734,20 @@ public static partial class NativeApi
            MTMD_GEN_AUDIO_TYPE_LFM3A,
            MTMD_GEN_AUDIO_TYPE_CHATTERBOX,
            MTMD_GEN_AUDIO_TYPE_DRAMA3,
+           MTMD_GEN_AUDIO_TYPE_ZONOS3,
+           MTMD_GEN_AUDIO_TYPE_YUE2,
+           MTMD_GEN_AUDIO_TYPE_MINIMAX_MUSIC3,
+           MTMD_GEN_AUDIO_TYPE_FISH_S2,
+           MTMD_GEN_AUDIO_TYPE_MOSHI,
+           MTMD_GEN_AUDIO_TYPE_KOKORO,
+           MTMD_GEN_AUDIO_TYPE_TINY_VOCA,
+           MTMD_GEN_AUDIO_TYPE_VOXCPM2,
        };
 
        struct mtmd_gen_audio_info {
            enum mtmd_gen_audio_type type;
            int32_t sample_rate; // in Hz, for example 24000 for qwen3tts
+           int32_t n_channels;  // 1 = mono, 2 = stereo (mtmd_gen_out::audio is interleaved)
            const char * model_variant; // name of the weight variant, can be nullptr if not applicable
            int32_t n_voices; // predefined voices, see mtmd_gen_audio_voice_name()
        };
@@ -700,6 +762,8 @@ public static partial class NativeApi
                                            // for qwen3tts, this is code2wav
                                            // for pocket-tts, this is mimi decoder
                                            // for lfm3a, this is the codec decoder + ISTFT, n_codes == 0 flushes the tail
+                                           // for yue2, this is one VAE pass, the caller splits a long song into tiles
+                                           // for minimax_music3, this is one window: flow matching + vocoder
        };
 
        struct mtmd_gen_inp {
@@ -717,10 +781,25 @@ public static partial class NativeApi
            // for MTMD_GEN_PROCESS_TYPE_GEN_WAV
            // pass either codes (discrete) or feats (continuous), depending on the pipeline
            // lfm3a GEN_CODE also takes codes: the codes revealed so far, -1 for a masked codebook
+           // moshi GEN_CODE: code0 is the sampled text token; with codes (all of the frame), only their backbone embedding is built
+           // zonos3 GEN_WAV: -1 for a residual code not known yet, the frame is decoded without it
+           // kokoro GEN_WAV takes both: codes are the phoneme tokens, feats is the voice row (256 values) then the backbone state of each token
            int32_t * codes;
            size_t    n_codes;
            const float * feats;
            size_t        n_feats;
+           float speed; // kokoro: speaking speed, > 0 (default: 1.0)
+
+           // voxcpm2 GEN_CODE / yue2 GEN_CODE backbone state
+           const uint8_t * backbone_state;
+           size_t          backbone_state_size;
+           int32_t         backbone_n_past;
+
+           // flow matching: steps of the ODE solver, <= 0 = model default
+           int32_t n_steps;
+
+           // classifier-free guidance scale, <= 0 = model default
+           float cfg_scale;
        };
 
        struct mtmd_gen_out {
@@ -737,7 +816,7 @@ public static partial class NativeApi
 
            // for MTMD_GEN_PROCESS_TYPE_GEN_WAV
            const float * audio;
-           size_t        n_samples;
+           size_t        n_samples; // total over all channels
        };
 
        MTMD_API struct mtmd_gen_audio_info mtmd_gen_audio_get_info(const mtmd_context * ctx);
@@ -746,8 +825,11 @@ public static partial class NativeApi
        // returns nullptr if there is no such voice, the caller must free it
        MTMD_API mtmd_bitmap * mtmd_gen_audio_get_voice(const mtmd_context * ctx, const char * name);
 
-       // name of the idx-th predefined voice, nullptr when idx is out of range
+       // name of the idx-th predefined voice, nullptr when idx is out of range; idx 0 is the default voice
        MTMD_API const char * mtmd_gen_audio_voice_name(const mtmd_context * ctx, int32_t idx);
+
+       // pronunciation of a word by the letter-to-sound model of the mmproj, for the tts_g2p() of the "tts" chat template (added in v1.1.1)
+       MTMD_API int32_t mtmd_gen_audio_g2p(const mtmd_context * ctx, const char * word, char * buf, size_t buf_size);
 
        // read a named tensor of the gen audio model as F32, returns the element count (0 if not found), out may be null to query the size
        MTMD_API size_t mtmd_gen_audio_read_tensor(mtmd_context * ctx, const char * name, float * out, size_t n_max);
@@ -766,6 +848,9 @@ public static partial class NativeApi
        // returns non-zero if the last encode produced no such data
        MTMD_API int32_t          mtmd_gen_state_set_ref(mtmd_context * ctx, mtmd_gen_state * state);
 
+       // codes of the reference held by the state (frame-major, e.g. drama3: 10 per frame), NULL if it has none (added in v1.1.1)
+       MTMD_API const int32_t *  mtmd_gen_state_get_ref_codes(const mtmd_gen_state * state, size_t * n_codes);
+
        // defaults tuned for the loaded pipeline, callers override only what they care about
        MTMD_API struct mtmd_gen_inp mtmd_gen_inp_default(const mtmd_context * ctx);
 
@@ -779,17 +864,18 @@ public static partial class NativeApi
      */
 
     /*
-     * // Model capabilities helper (added in v0.9.0, not yet wrapped)
+     * // Model capabilities helper (added in v0.9.0 / updated in v1.1.1, not yet wrapped)
        struct mtmd_helper_cap {
            bool chat; // false for tts-only models (no chat template) and realtime transcription models (token delay)
 
            // input capabilities
            bool vision;
            bool audio;
-           bool video; // also depending on MTMD_VIDEO build option
+           bool video; // built-in decoder only (MTMD_VIDEO), a custom decoder is not counted
 
            // realtime capabilities
            bool audio_stream; // realtime transcription, see mtmd_audio_stream_init()
+           bool audio_duplex; // full duplex (e.g. Hibiki): the model speaks while it listens, see the moshi pipeline of mtmd_helper_gen_audio
 
            // output capabilities
            bool text_gen; // false for an audio-only model (tts-only, no chat template)
@@ -802,7 +888,7 @@ public static partial class NativeApi
      */
 
     /*
-     * // Audio generation helper (added in v0.9.0, not yet wrapped)
+     * // Audio generation helper (added in v0.9.0 / updated in v1.1.1, not yet wrapped)
        // what a response that continues a sequence (n_past > 0) outputs
        enum mtmd_helper_gen_audio_out_mode {
            MTMD_HELPER_GEN_AUDIO_OUT_AUTO,  // the model switches between text and audio itself
@@ -812,8 +898,8 @@ public static partial class NativeApi
        };
 
        enum mtmd_helper_gen_audio_outtype {
-           MTMD_HELPER_GEN_AUDIO_OUTTYPE_PCM, // raw PCM
-           MTMD_HELPER_GEN_AUDIO_OUTTYPE_WAV, // WAV PCM 16-bit LE, mono
+           MTMD_HELPER_GEN_AUDIO_OUTTYPE_PCM, // raw F32 PCM, channels interleaved
+           MTMD_HELPER_GEN_AUDIO_OUTTYPE_WAV, // WAV PCM 16-bit LE
        };
 
        struct mtmd_helper_gen_audio_inp {
@@ -829,6 +915,7 @@ public static partial class NativeApi
            enum mtmd_helper_gen_audio_out_mode out_mode; // n_past > 0 only (default: auto)
 
            mtmd_bitmap * speaker_ref; // optional, can be NULL: audio to clone, or a voice bitmap
+           const char * speaker_ref_text; // optional, can be NULL: transcript of speaker_ref, for models that use it to clone the voice
            const char * lang; // optional, can be NULL
 
            int32_t  top_k;
@@ -836,11 +923,22 @@ public static partial class NativeApi
            float    temp; // audio frame temperature if the model supports it, < 0 = model default, 0 = greedy
            uint32_t seed; // UINT32_MAX for random (default: random)
 
+           // delivery (only for models that support it); other models reject non-default values
+           float speed;    // speaking speed relative to a typical pace, > 0 (default: 1.0 = the model's own pace)
+           float loudness; // target loudness in LUFS, < 0 (default: 0.0 = the model's own loudness)
+
+           // classifier-free guidance scale of the audio codes, > 0, 1.0 = no guidance (only for models that support it)
+           float cfg_scale;
+
+           // steps of the flow-matching ODE solver, fewer is faster with less accurate audio (only for models that support it)
+           int32_t flow_steps;
+
            enum mtmd_helper_gen_audio_outtype out_type;
        };
 
        MTMD_API struct mtmd_helper_gen_audio_inp mtmd_helper_gen_audio_inp_default(void);
 
+       // returns nullptr if the context cannot run the pipeline of the model (e.g. a context too small)
        MTMD_API mtmd_helper_gen_audio * mtmd_helper_gen_audio_init(
                                            struct llama_context * lctx,
                                            struct mtmd_context * mctx);
@@ -849,11 +947,15 @@ public static partial class NativeApi
 
        MTMD_API void mtmd_helper_gen_audio_reset(mtmd_helper_gen_audio * ctx);
 
+       // frame limit for a caller that has none of its own (e.g. no -n); 0 = step_gen() stops by itself (added in v1.1.1)
+       MTMD_API int32_t mtmd_helper_gen_audio_max_frames(const mtmd_helper_gen_audio * ctx);
+
+       // returns 0 on success, 2 if the input is invalid for the model (e.g. unsupported speed or loudness), 1 on other errors
        MTMD_API int32_t mtmd_helper_gen_audio_set_input(
                                mtmd_helper_gen_audio * ctx,
                                const struct mtmd_helper_gen_audio_inp * inp);
 
-       // processes at most n_batch prompt tokens per call
+       // processes at most n_batch prompt tokens per call, n_batch must not exceed llama_n_batch() of the context
        // returns: >0 = number of prompt tokens remaining, 0 = done, <0 = error
        MTMD_API int32_t mtmd_helper_gen_audio_step_prompt(
                                mtmd_helper_gen_audio * ctx,
@@ -878,7 +980,7 @@ public static partial class NativeApi
        MTMD_API const llama_logit_bias * mtmd_helper_gen_audio_get_logit_bias(mtmd_helper_gen_audio * ctx, size_t * n_bias);
 
        // out_data valid until next get_output() or reset() call
-       // out_n_samples (optional, can be NULL) receives the number of generated PCM samples
+       // out_n_samples (optional, can be NULL) receives the number of generated PCM samples per channel (see mtmd_gen_audio_info::n_channels)
        // if inp->stream is true: returns only audio produced since the previous call, and
        // *out_data_len == 0 whenever a full window_frames batch hasn't accumulated yet
        MTMD_API int32_t mtmd_helper_gen_audio_get_output(

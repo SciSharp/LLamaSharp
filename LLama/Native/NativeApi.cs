@@ -677,5 +677,30 @@ namespace LLama.Native
            // The paired context (llama_context_params::ctx_other), e.g. the target context of a draft context; may be nullptr
            LLAMA_API struct llama_context * llama_get_ctx_other(struct llama_context * ctx);
          */
+		 /*
+         * // Metadata string arrays & DFlash variant (added in v1.1.1, not yet wrapped)
+           // the head on the block of a DFlash draft model
+           enum llama_dflash_variant {
+               LLAMA_DFLASH_VARIANT_NONE     = -1, // not a DFlash draft model
+               LLAMA_DFLASH_VARIANT_DFLASH   = 0,
+               LLAMA_DFLASH_VARIANT_DFLASH2  = 1,
+               LLAMA_DFLASH_VARIANT_DSPARK   = 2,
+               LLAMA_DFLASH_VARIANT_LILICORR = 3,
+           };
+
+           // GGUF metadata arrays of strings
+           // currently, only these keys are supported:
+           // - tokenizer.tts_dicts
+           // - tokenizer.tts_dict.*
+
+           // Get the number of elements, or -1 if there is no such array
+           LLAMA_API int32_t llama_model_meta_arr_n(const struct llama_model * model, const char * key);
+
+           // Get element i, owned by the model; nullptr if not found
+           LLAMA_API const char * llama_model_meta_arr_str(const struct llama_model * model, const char * key, int32_t i);
+
+           // the DFlash variant the model loader picked from the head of the draft
+           LLAMA_API enum llama_dflash_variant llama_model_dflash_variant(const struct llama_model * model);
+         */
     }
 }
