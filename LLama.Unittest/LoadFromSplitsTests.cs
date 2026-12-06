@@ -2,7 +2,6 @@
 
 using LLama.Common;
 using LLama.Exceptions;
-using LLama.Native;
 
 namespace LLama.Unittest;
 
@@ -19,7 +18,8 @@ public class LoadFromSplitsTests
     public async Task LoadFromSplitsAsync_EmptyPaths_ThrowsArgumentException()
     {
         var parameters = new ModelParams("dummy.gguf");
-        await Assert.ThrowsAsync<ArgumentException>(() => LLamaWeights.LoadFromSplitsAsync(parameters, Array.Empty<string>()));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            LLamaWeights.LoadFromSplitsAsync(parameters, Array.Empty<string>(), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -39,13 +39,28 @@ public class LoadFromSplitsTests
             File.WriteAllBytes(tempFile, new byte[32]);
             var parameters = new ModelParams(tempFile);
 
-            Assert.Throws<LoadWeightsFailedException>(() =>
+            var ex = Assert.Throws<LoadWeightsFailedException>(() =>
                 LLamaWeights.LoadFromSplits(parameters, new[] { tempFile }));
+
+            Assert.Equal(tempFile, ex.ModelPath);
+            Assert.Equal(new[] { tempFile }, ex.ModelPaths);
         }
         finally
         {
             if (File.Exists(tempFile))
                 File.Delete(tempFile);
         }
+    }
+
+    [Fact]
+    public void LoadWeightsFailedException_MultiplePaths_ExposesModelPaths()
+    {
+        var paths = new[] { "part1.gguf", "part2.gguf" };
+        var ex = new LoadWeightsFailedException(paths);
+
+        Assert.Equal("part1.gguf", ex.ModelPath);
+        Assert.Equal(paths, ex.ModelPaths);
+        Assert.Contains("part1.gguf", ex.Message);
+        Assert.Contains("part2.gguf", ex.Message);
     }
 }

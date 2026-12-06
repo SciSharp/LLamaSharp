@@ -207,7 +207,7 @@ namespace LLama.Native
                     {
                         var handle = llama_model_load_from_splits(pathsPtr, (nuint)modelPaths.Count, lparams);
                         if (handle.IsInvalid)
-                            throw new LoadWeightsFailedException(string.Join(", ", modelPaths));
+                            throw new LoadWeightsFailedException(modelPaths);
 
                         return handle;
                     }
