@@ -20,7 +20,13 @@ Attributes [NullableContextAttribute](https://learn.microsoft.com/en-us/dotnet/a
 
 ### **ModelPath**
 
-The model path which failed to load
+#### Caution
+
+Use ModelPaths instead
+
+---
+
+The model path which failed to load (or the first path when loading from multiple splits)
 
 ```csharp
 public string ModelPath { get; }
@@ -29,6 +35,18 @@ public string ModelPath { get; }
 #### Property Value
 
 [String](https://learn.microsoft.com/en-us/dotnet/api/system.string)<br>
+
+### **ModelPaths**
+
+The model paths which failed to load
+
+```csharp
+public IReadOnlyList<string> ModelPaths { get; }
+```
+
+#### Property Value
+
+[IReadOnlyList&lt;String&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ireadonlylist-1)<br>
 
 ### **TargetSite**
 
@@ -123,6 +141,19 @@ public LoadWeightsFailedException(string modelPath)
 #### Parameters
 
 `modelPath` [String](https://learn.microsoft.com/en-us/dotnet/api/system.string)<br>
+
+### **LoadWeightsFailedException(IReadOnlyList&lt;String&gt;)**
+
+Create a new LoadWeightsFailedException for one or more model split paths
+
+```csharp
+public LoadWeightsFailedException(IReadOnlyList<string> modelPaths)
+```
+
+#### Parameters
+
+`modelPaths` [IReadOnlyList&lt;String&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ireadonlylist-1)<br>
+The model paths which failed to load
 
 ## Events
 
