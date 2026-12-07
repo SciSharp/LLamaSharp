@@ -491,9 +491,9 @@ jobs:
         cuda: ['12.4.0', '13.0.0']
         include:
           - cuda: '12.4.0'
-            win-sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "nvml_dev", "thrust", "visual_studio_integration"]'
+            win-sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]'
           - cuda: '13.0.0'
-            win-sub-packages: '["nvcc", "crt", "nvvm", "cudart", "cublas", "cublas_dev", "nvml_dev", "thrust", "visual_studio_integration"]'
+            win-sub-packages: '["nvcc", "crt", "nvvm", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]'
     runs-on: ${{ matrix.os }}
     steps:
       - name: Clone
