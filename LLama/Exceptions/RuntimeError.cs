@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using LLama.Native;
 
 namespace LLama.Exceptions;
@@ -27,15 +28,48 @@ public class LoadWeightsFailedException
     : RuntimeError
 {
     /// <summary>
-    /// The model path which failed to load
+    /// The model path which failed to load (or the first path when loading from multiple splits)
     /// </summary>
-    public string ModelPath { get; }
+    [Obsolete("Use ModelPaths instead")]
+    public string ModelPath => ModelPaths.Count > 0 ? ModelPaths[0] : string.Empty;
+
+    /// <summary>
+    /// The model paths which failed to load
+    /// </summary>
+    public IReadOnlyList<string> ModelPaths { get; }
 
     /// <inheritdoc />
     public LoadWeightsFailedException(string modelPath)
-        : base($"Failed to load model '{modelPath}'")
+        : this(new[] { modelPath })
     {
-        ModelPath = modelPath;
+    }
+
+    /// <summary>
+    /// Create a new LoadWeightsFailedException for one or more model split paths
+    /// </summary>
+    /// <param name="modelPaths">The model paths which failed to load</param>
+    public LoadWeightsFailedException(IReadOnlyList<string> modelPaths)
+        : base(FormatMessage(modelPaths))
+    {
+        if (modelPaths is null)
+            throw new ArgumentNullException(nameof(modelPaths));
+
+        // Defensive copy so mutating the caller's list/array cannot alter the exception's paths
+        var copy = new string[modelPaths.Count];
+        for (var i = 0; i < modelPaths.Count; i++)
+            copy[i] = modelPaths[i];
+
+        ModelPaths = Array.AsReadOnly(copy);
+    }
+
+    private static string FormatMessage(IReadOnlyList<string> modelPaths)
+    {
+        if (modelPaths is null)
+            throw new ArgumentNullException(nameof(modelPaths));
+
+        return modelPaths.Count == 1
+            ? $"Failed to load model '{modelPaths[0]}'"
+            : $"Failed to load model from splits: '{string.Join("', '", modelPaths)}'";
     }
 }
 
