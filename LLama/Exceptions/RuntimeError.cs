@@ -30,6 +30,7 @@ public class LoadWeightsFailedException
     /// <summary>
     /// The model path which failed to load (or the first path when loading from multiple splits)
     /// </summary>
+    [Obsolete("Use ModelPaths instead")]
     public string ModelPath => ModelPaths.Count > 0 ? ModelPaths[0] : string.Empty;
 
     /// <summary>
@@ -53,6 +54,7 @@ public class LoadWeightsFailedException
         if (modelPaths is null)
             throw new ArgumentNullException(nameof(modelPaths));
 
+        // Defensive copy so mutating the caller's list/array cannot alter the exception's paths
         var copy = new string[modelPaths.Count];
         for (var i = 0; i < modelPaths.Count; i++)
             copy[i] = modelPaths[i];

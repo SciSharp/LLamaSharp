@@ -42,7 +42,9 @@ public class LoadFromSplitsTests
             var ex = Assert.Throws<LoadWeightsFailedException>(() =>
                 LLamaWeights.LoadFromSplits(parameters, new[] { tempFile }));
 
+#pragma warning disable CS0618
             Assert.Equal(tempFile, ex.ModelPath);
+#pragma warning restore CS0618
             Assert.Equal(new[] { tempFile }, ex.ModelPaths);
         }
         finally
@@ -58,7 +60,9 @@ public class LoadFromSplitsTests
         var paths = new[] { "part1.gguf", "part2.gguf" };
         var ex = new LoadWeightsFailedException(paths);
 
+#pragma warning disable CS0618
         Assert.Equal("part1.gguf", ex.ModelPath);
+#pragma warning restore CS0618
         Assert.Equal(paths, ex.ModelPaths);
         Assert.Contains("part1.gguf", ex.Message);
         Assert.Contains("part2.gguf", ex.Message);
