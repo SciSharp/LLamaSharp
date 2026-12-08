@@ -948,7 +948,7 @@ namespace LLama.Native
             if (!MemoryCanShift)
                 throw new InvalidOperationException("Cannot shift memory (MemoryCanShift == false)");
 
-            NativeApi.llama_memory_seq_add(llama_get_memory(this), seq, p0, p1, divisor);
+            NativeApi.llama_memory_seq_div(llama_get_memory(this), seq, p0, p1, divisor);
         }
 
         /// <summary>
