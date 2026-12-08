@@ -22,11 +22,11 @@ public partial class LLamaEmbedder
             {
                 return _metadata ??= new(
                     nameof(LLamaEmbedder),
-                    defaultModelId: Context.NativeHandle.ModelHandle.ReadMetadata().TryGetValue("general.name", out var name) ? name : null,
+                    defaultModelId: _weights.NativeHandle.ReadMetadata().TryGetValue("general.name", out var name) ? name : null,
                     defaultModelDimensions: EmbeddingSize);
             }
 
-            if (serviceType?.IsInstanceOfType(Context) is true)
+            if (serviceType?.IsInstanceOfType(Context) is true && !Context.NativeHandle.IsClosed)
             {
                 return Context;
             }
@@ -43,16 +43,16 @@ public partial class LLamaEmbedder
     /// <inheritdoc />
     async Task<GeneratedEmbeddings<Embedding<float>>> IEmbeddingGenerator<string, Embedding<float>>.GenerateAsync(IEnumerable<string> values, EmbeddingGenerationOptions? options, CancellationToken cancellationToken)
     {
-        if (Context.NativeHandle.PoolingType == LLamaPoolingType.None)
+        if (_poolingType == LLamaPoolingType.None)
         {
             throw new NotSupportedException($"Embedding generation is not supported with {nameof(LLamaPoolingType)}.{nameof(LLamaPoolingType.None)}.");
         }
 
-        GeneratedEmbeddings<Embedding<float>> results = new() 
+        GeneratedEmbeddings<Embedding<float>> results = new()
         {
             Usage = new() { InputTokenCount = 0 },
         };
-        
+
         foreach (var value in values)
         {
             var (embeddings, tokenCount) = await GetEmbeddingsWithTokenCount(value, cancellationToken).ConfigureAwait(false);
