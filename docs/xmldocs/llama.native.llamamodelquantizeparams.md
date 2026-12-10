@@ -92,6 +92,78 @@ Maximum bytes of tensor rows held in memory, 0 = native default (8 GiB).
 public UIntPtr max_buf_size;
 ```
 
+### **activations**
+
+Pointer to activations data.
+
+```csharp
+public IntPtr activations;
+```
+
+### **statistics**
+
+Pointer to statistics data.
+
+```csharp
+public IntPtr statistics;
+```
+
+### **stats_schema**
+
+Pointer to statistics schema names.
+
+```csharp
+public IntPtr stats_schema;
+```
+
+### **target_bpw**
+
+Target bits per weight (bpw).
+
+```csharp
+public float target_bpw;
+```
+
+### **target_size**
+
+Target file size in bytes.
+
+```csharp
+public long target_size;
+```
+
+### **state_file**
+
+Pointer to bpw state file.
+
+```csharp
+public IntPtr state_file;
+```
+
+### **target_exclude**
+
+Pointer to excluded GGML_TYPEs.
+
+```csharp
+public IntPtr target_exclude;
+```
+
+### **abort_callback**
+
+Callback to abort quantization.
+
+```csharp
+public IntPtr abort_callback;
+```
+
+### **abort_callback_data**
+
+Pointer to user data for abort_callback.
+
+```csharp
+public IntPtr abort_callback_data;
+```
+
 ## Properties
 
 ### **allow_requantize**
