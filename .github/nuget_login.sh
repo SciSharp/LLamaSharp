@@ -15,9 +15,9 @@
 #
 # Environment:
 #   NUGET_PUBLISHERS              Space-separated nuget.org user names (profile names, not e-mail
-#                                 addresses) to try first. Organization names cannot receive keys: a
-#                                 policy that belongs to an organization is registered on the profile of
-#                                 one of its administrators, so list that person.
+#                                 addresses) to try first, in order. Organization names cannot receive
+#                                 keys: a policy that belongs to an organization is registered on the
+#                                 profile of the member who created it, so list that person.
 #   PACKAGE_ID                    The package whose owners are tried and that a key must be able to publish.
 #   ACTIONS_ID_TOKEN_REQUEST_URL  Set by GitHub when the job has `permissions: id-token: write`.
 #   ACTIONS_ID_TOKEN_REQUEST_TOKEN

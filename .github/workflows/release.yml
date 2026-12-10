@@ -11,9 +11,10 @@ name: auto-release
 #   workflow     release.yml   (this file; nuget.org compares the file name only)
 #   environment  nuget         (the publishing job below runs in it)
 # .github/nuget_login.sh finds that account among the configured publishers (by default the account that
-# originally published LLamaSharp) and the current owners of the LLamaSharp package, and uses the first key
-# that nuget.org confirms may publish LLamaSharp. Renaming this file or the job's environment breaks
-# publishing until the policy is edited to match.
+# registered the SciSharp organization's policy and the account that originally published LLamaSharp) and
+# the current owners of the LLamaSharp package, and uses the first key that nuget.org confirms may publish
+# LLamaSharp. Renaming this file or the job's environment breaks publishing until the policy is edited to
+# match.
 
 on:
   # release-trigger.yml succeeds only when a pull request labelled `minor-release` or `patch-release`
@@ -87,18 +88,20 @@ jobs:
     # Exchanges this job's GitHub OIDC token for a nuget.org API key that is valid for one hour, which is
     # why it runs right before the push and not at the start of the job. nuget.org needs the name of the
     # person who registered the Trusted Publishing policy. An organization cannot be named: a policy that
-    # belongs to an organization is registered on the profile of one of its administrators. The default,
-    # Haiping-Chen, originally published LLamaSharp and administers the SciSharp organization on nuget.org,
-    # so the same name works whether the policy belongs to SciSharp or to that account. The script tries
-    # NUGET_PUBLISHERS first and then the current owners of PACKAGE_ID, keeping the first key that may
-    # publish it. The NuGet/login action takes a single fixed account, which is why the script performs the
-    # same documented exchange itself. NUGET_PUBLISHERS holds nuget.org profile names (not e-mail
-    # addresses); they are not secret, and a repository variable of the same name replaces the default
-    # without editing this file. The key is masked before it becomes an output, so the log never shows it.
+    # belongs to an organization is registered on the profile of the member who created it. The defaults
+    # cover both places a policy for this repository can live: `elibelash` registered the SciSharp
+    # organization's policy (it publishes once SciSharp co-owns the packages), and `Haiping-Chen`, who
+    # originally published LLamaSharp, can register one for his own account or for SciSharp. The script tries
+    # NUGET_PUBLISHERS in order and then the current owners of PACKAGE_ID, and keeps the first key that
+    # nuget.org confirms may publish it, so whichever policy can publish is used without editing this file.
+    # The NuGet/login action takes a single fixed account, which is why the script performs the same
+    # documented exchange itself. NUGET_PUBLISHERS holds nuget.org profile names (not e-mail addresses);
+    # they are not secret, and a repository variable of the same name replaces the default list. The key
+    # is masked before it becomes an output, so the log never shows it.
     - name: Get a nuget.org API key (trusted publishing)
       id: nuget-key
       env:
-        NUGET_PUBLISHERS: ${{ vars.NUGET_PUBLISHERS || 'Haiping-Chen' }}
+        NUGET_PUBLISHERS: ${{ vars.NUGET_PUBLISHERS || 'elibelash Haiping-Chen' }}
         PACKAGE_ID: LLamaSharp
       run: bash ./.github/nuget_login.sh
 
