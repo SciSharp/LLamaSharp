@@ -1,18 +1,51 @@
 name: auto-release
 
+# Publishes LLamaSharp and its backend packages to nuget.org, then deploys the documentation and uploads
+# the native binaries to Hugging Face. The version is <Version> in LLama/LLamaSharp.csproj, read by
+# .github/prepare_release.sh, which also refuses a version that is already on nuget.org.
+#
+# nuget.org access uses Trusted Publishing (OIDC) instead of a stored API key, so there is no key left to
+# expire (issue #1429). nuget.org issues a one-hour key to the nuget.org account that registered a
+# Trusted Publishing policy for:
+#   repository   SciSharp/LLamaSharp
+#   workflow     release.yml   (this file; nuget.org compares the file name only)
+#   environment  nuget         (the publishing job below runs in it)
+# .github/nuget_login.sh finds that account among the configured publishers (by default the account that
+# registered the SciSharp organization's policy and the account that originally published LLamaSharp) and
+# the current owners of the LLamaSharp package, and uses the first key that nuget.org confirms may publish
+# LLamaSharp. Renaming this file or the job's environment breaks publishing until the policy is edited to
+# match.
+
 on:
+  # release-trigger.yml succeeds only when a pull request labelled `minor-release` or `patch-release`
+  # is merged into master, and this workflow fires when it completes. To retry a release that nuget.org
+  # refused, re-run the failed run from the Actions tab: GitHub allows that for 30 days after the run,
+  # and the re-run requests a fresh OIDC token. After 30 days, merge another labelled pull request.
   workflow_run:
     workflows: ["release-trigger"]
     types:
       - completed
 
-env:
-  NUGET_API_TOKEN: ${{ secrets.LLAMA_SHARP_NUGET_KEY_REPO }}
-
 jobs:
   release_to_nuget:
+    # workflow_run fires for every completion of release-trigger, including its skipped runs for
+    # unlabelled pull requests, so only a successful one starts a release.
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-22.04
+
+    # A Trusted Publishing policy that names this environment issues keys only to a job running in it.
+    # GitHub creates the environment on the first run when it does not exist yet. A repository admin can
+    # later add protection rules in Settings -> Environments -> nuget (deployments from master only, a
+    # required reviewer) without changing this file.
+    environment: nuget
+
+    # A job-level permissions block replaces the repository's default token permissions for this job,
+    # so everything the job needs is listed here:
+    #   id-token: write  lets .github/nuget_login.sh request this job's GitHub OIDC token.
+    #   contents: write  lets mike push the versioned documentation to the gh-pages branch.
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
     - uses: actions/checkout@v6
@@ -20,10 +53,11 @@ jobs:
       run: |
         git config user.name Rinne
         git config user.email AsakusaRinne@gmail.com  
+    # Installs the nuget CLI that prepare_release.sh uses to pack the backend .nuspec files. It gets no
+    # API key: the push below uses the short-lived key from the "Get a nuget.org API key" step instead.
     - name: Setup NuGet
       uses: nuget/setup-nuget@v1
       with:
-        nuget-api-key: $NUGET_API_TOKEN
         nuget-version: 'latest'
 
     - name: Check .NET info
@@ -51,8 +85,61 @@ jobs:
         name: "drop-ci-packages"
         path: './temp'
 
+    # Exchanges this job's GitHub OIDC token for a nuget.org API key that is valid for one hour, which is
+    # why it runs right before the push and not at the start of the job. nuget.org needs the name of the
+    # person who registered the Trusted Publishing policy. An organization cannot be named: a policy that
+    # belongs to an organization is registered on the profile of the member who created it. The defaults
+    # cover both places a policy for this repository can live: `elibelash` registered the SciSharp
+    # organization's policy (it publishes once SciSharp co-owns the packages), and `Haiping-Chen`, who
+    # originally published LLamaSharp, can register one for his own account or for SciSharp. The script tries
+    # NUGET_PUBLISHERS in order and then the current owners of PACKAGE_ID, and keeps the first key that
+    # nuget.org confirms may publish it, so whichever policy can publish is used without editing this file.
+    # The NuGet/login action takes a single fixed account, which is why the script performs the same
+    # documented exchange itself. NUGET_PUBLISHERS holds nuget.org profile names (not e-mail addresses);
+    # they are not secret, and a repository variable of the same name replaces the default list. The key
+    # is masked before it becomes an output, so the log never shows it.
+    - name: Get a nuget.org API key (trusted publishing)
+      id: nuget-key
+      env:
+        NUGET_PUBLISHERS: ${{ vars.NUGET_PUBLISHERS || 'elibelash Haiping-Chen' }}
+        PACKAGE_ID: LLamaSharp
+      run: bash ./.github/nuget_login.sh
+
+    # The backends go first and LLamaSharp itself last, only after every backend went through.
+    # prepare_release.sh refuses to run once LLamaSharp <version> is on nuget.org, so keeping it for last
+    # lets a failed run be re-run: --skip-duplicate passes over the backends that already landed. Each
+    # package is pushed on its own because one `dotnet nuget push` over a glob stops at the first refusal
+    # and leaves the rest unpublished and unreported (the 1.0.0 run of 2026-11-20 did exactly that).
+    # Pushing LLamaSharp also uploads its .snupkg symbols package from the same folder.
     - name: Push LLamaSharp packages to nuget.org
-      run: dotnet nuget push ./temp/LLamaSharp*.nupkg --source https://www.nuget.org -k ${{ secrets.LLAMA_SHARP_NUGET_KEY_REPO }} --skip-duplicate
+      env:
+        NUGET_API_KEY: ${{ steps.nuget-key.outputs.api-key }}
+        NUGET_USER: ${{ steps.nuget-key.outputs.user }}
+      run: |
+        version=$(cat ./temp/version.txt)
+        main="./temp/LLamaSharp.${version}.nupkg"
+        if [ ! -f "$main" ]; then
+          echo "::error::$main is missing: prepare_release.sh did not produce the main package."
+          exit 1
+        fi
+
+        failed=""
+        for package in ./temp/LLamaSharp.Backend.*.nupkg; do
+          echo "Pushing $package"
+          # `if !` keeps a refusal from ending the loop: the step runs under bash -e, which does not
+          # exit on a command whose status is tested.
+          if ! dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate; then
+            failed="$failed $(basename "$package")"
+          fi
+        done
+
+        if [ -n "$failed" ]; then
+          echo "::error::nuget.org refused:$failed. LLamaSharp $version was not pushed, so this run can be re-run once the cause is fixed. A 403 means the key's account ($NUGET_USER), or the organization its policy belongs to, does not own that package on nuget.org."
+          exit 1
+        fi
+
+        echo "Pushing $main"
+        dotnet nuget push "$main" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
     # Deploy the documentation to GitHub Pages
     - uses: actions/setup-python@v5
