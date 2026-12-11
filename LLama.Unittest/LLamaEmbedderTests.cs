@@ -41,42 +41,44 @@ public sealed class LLamaEmbedderTests
         var spoon = (await embedder.GetEmbeddings("The spoon is not real")).Single().EuclideanNormalization();
         Assert.DoesNotContain(float.NaN, spoon);
 
-        if (false)
-        {
-            //TODO: the below does not work with the new memory efficient context handling - we probably need to define Microsoft.Extensions.AI.IEmbeddingGenerator GetService interface that creates the context on the fly
+        var generator = (IEmbeddingGenerator<string, Embedding<float>>)embedder;
+        var metadata = generator.GetService<EmbeddingGeneratorMetadata>();
+        Assert.NotNull(metadata);
+        Assert.Equal(nameof(LLamaEmbedder), metadata.ProviderName);
+        Assert.NotNull(metadata.DefaultModelId);
+        Assert.NotEmpty(metadata.DefaultModelId);
+        Assert.Equal(embedder.EmbeddingSize, metadata.DefaultModelDimensions);
+        Assert.Same(embedder, generator.GetService<LLamaEmbedder>());
+        Assert.Same(generator, generator.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.Null(generator.GetService<LLamaContext>());
+        Assert.Null(generator.GetService<string>());
 
-            var generator = (IEmbeddingGenerator<string, Embedding<float>>)embedder;
-            Assert.NotNull(generator.GetService<EmbeddingGeneratorMetadata>());
-            Assert.Equal(nameof(LLamaEmbedder), generator.GetService<EmbeddingGeneratorMetadata>()?.ProviderName);
-            Assert.NotNull(generator.GetService<EmbeddingGeneratorMetadata>()?.DefaultModelId);
-            Assert.NotEmpty(generator.GetService<EmbeddingGeneratorMetadata>()?.DefaultModelId!);
-            Assert.Same(embedder, generator.GetService<LLamaEmbedder>());
-            Assert.Same(generator, generator.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
-            Assert.Null(generator.GetService<string>());
-
-            var embeddings = await generator.GenerateAsync(
-            [
-                "The cat is cute",
+        var embeddings = await generator.GenerateAsync(
+        [
+            "The cat is cute",
             "The kitten is cute",
             "The spoon is not real"
-            ]);
-            Assert.All(cat.Zip(embeddings[0].Vector.Span.EuclideanNormalization()), e => Assert.Equal(e.First, e.Second, 0.001));
-            Assert.All(kitten.Zip(embeddings[1].Vector.Span.EuclideanNormalization()), e => Assert.Equal(e.First, e.Second, 0.001));
-            Assert.All(spoon.Zip(embeddings[2].Vector.Span.EuclideanNormalization()), e => Assert.Equal(e.First, e.Second, 0.001));
+        ]);
+        Assert.NotNull(embeddings.Usage);
+        Assert.True(embeddings.Usage.InputTokenCount > 0);
+        Assert.Equal(embeddings.Usage.InputTokenCount, embeddings.Usage.TotalTokenCount);
 
-            _testOutputHelper.WriteLine($"Cat    = [{string.Join(",", cat.AsMemory().Slice(0, 7).ToArray())}...]");
-            _testOutputHelper.WriteLine($"Kitten = [{string.Join(",", kitten.AsMemory().Slice(0, 7).ToArray())}...]");
-            _testOutputHelper.WriteLine($"Spoon  = [{string.Join(",", spoon.AsMemory().Slice(0, 7).ToArray())}...]");
+        Assert.All(cat.Zip(embeddings[0].Vector.Span.EuclideanNormalization()), e => Assert.Equal(e.First, e.Second, 0.001));
+        Assert.All(kitten.Zip(embeddings[1].Vector.Span.EuclideanNormalization()), e => Assert.Equal(e.First, e.Second, 0.001));
+        Assert.All(spoon.Zip(embeddings[2].Vector.Span.EuclideanNormalization()), e => Assert.Equal(e.First, e.Second, 0.001));
 
-            var close = 1 - Dot(cat, kitten);
-            var far = 1 - Dot(cat, spoon);
+        _testOutputHelper.WriteLine($"Cat    = [{string.Join(",", cat.AsMemory().Slice(0, 7).ToArray())}...]");
+        _testOutputHelper.WriteLine($"Kitten = [{string.Join(",", kitten.AsMemory().Slice(0, 7).ToArray())}...]");
+        _testOutputHelper.WriteLine($"Spoon  = [{string.Join(",", spoon.AsMemory().Slice(0, 7).ToArray())}...]");
 
-            _testOutputHelper.WriteLine("");
-            _testOutputHelper.WriteLine($"Cat.Kitten (Close): {close:F4}");
-            _testOutputHelper.WriteLine($"Cat.Spoon  (Far):   {far:F4}");
+        var close = 1 - Dot(cat, kitten);
+        var far = 1 - Dot(cat, spoon);
 
-            Assert.True(close < far);
-        }
+        _testOutputHelper.WriteLine("");
+        _testOutputHelper.WriteLine($"Cat.Kitten (Close): {close:F4}");
+        _testOutputHelper.WriteLine($"Cat.Spoon  (Far):   {far:F4}");
+
+        Assert.True(close < far);
     }
 
     [Fact]
@@ -106,6 +108,17 @@ public sealed class LLamaEmbedderTests
         var kitten = await embedder.GetEmbeddings("the kitten is kawaii");
         foreach (var embd in kitten)
             Assert.DoesNotContain(float.NaN, embd);
+
+        var generator = (IEmbeddingGenerator<string, Embedding<float>>)embedder;
+        await Assert.ThrowsAsync<NotSupportedException>(() => generator.GenerateAsync(["the kitten is kawaii"]));
+
+        var oversizedPrompt = string.Join(" ", Enumerable.Repeat("the kitten is kawaii", 1024));
+        await Assert.ThrowsAsync<ArgumentException>(() => embedder.GetEmbeddings(oversizedPrompt));
+        Assert.True(embedder.Context.NativeHandle.IsClosed);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => embedder.GetEmbeddings(
+            "the kitten is kawaii", new CancellationToken(canceled: true)));
+        Assert.True(embedder.Context.NativeHandle.IsClosed);
     }
 
     [Fact]

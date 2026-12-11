@@ -25,9 +25,10 @@ public sealed partial class LLamaEmbedder
     /// </summary>
     public LLamaContext Context { get; private set; }
 
-    private LLamaWeights _weights;
-    private IContextParams _params;
-    private ILogger? _logger;
+    private readonly LLamaWeights _weights;
+    private readonly IContextParams _params;
+    private readonly ILogger? _logger;
+    private readonly LLamaPoolingType _poolingType;
 
     /// <summary>
     /// Create a new embedder, using the given LLamaWeights
@@ -43,8 +44,16 @@ public sealed partial class LLamaEmbedder
             throw new NotSupportedException("Computing embeddings in encoder-decoder models is not supported");
 
         Context = weights.CreateContext(@params, logger);
-        EmbeddingSize = Context.EmbeddingSize;
-        Context.Dispose();
+        try
+        {
+            EmbeddingSize = Context.EmbeddingSize;
+            _poolingType = Context.NativeHandle.PoolingType;
+        }
+        finally
+        {
+            Context.Dispose();
+        }
+
         _weights = weights;
         _params = @params;
         _logger = logger;
@@ -76,79 +85,84 @@ public sealed partial class LLamaEmbedder
             Context.Dispose();
 
         Context = _weights.CreateContext(_params, _logger);
-        Context.NativeHandle.SetEmbeddings(true);
-
-        // Add all of the tokens to the batch
-        var tokens = Context.Tokenize(input, special: true);
-        if (tokens.Length > Context.ContextSize)
-            throw new ArgumentException($"Embedding prompt is longer than the context window ({tokens.Length} > {Context.ContextSize})", nameof(input));
-
-        // Check if we should cancel the work, just before doing anything expensive (encode/decode)
-        cancellationToken.ThrowIfCancellationRequested();
-
-        // Evaluate prompt in batch-size chunks
-        var n_past = 0;
-        var batch = new LLamaBatch();
-        var batchSize = (int)Context.Params.BatchSize;
-        for (var i = 0; i < tokens.Length; i += batchSize)
+        try
         {
-            var n_eval = tokens.Length - i;
-            if (n_eval > batchSize)
-                n_eval = batchSize;
+            Context.NativeHandle.SetEmbeddings(true);
 
-            batch.Clear();
-            batch.AddRange(tokens.AsSpan(i, n_eval), n_past, LLamaSeqId.Zero, true);
-            n_past += n_eval;
+            // Add all of the tokens to the batch
+            var tokens = Context.Tokenize(input, special: true);
+            if (tokens.Length > Context.ContextSize)
+                throw new ArgumentException($"Embedding prompt is longer than the context window ({tokens.Length} > {Context.ContextSize})", nameof(input));
 
-            // Run model
-            switch (Context.NativeHandle.ModelHandle.HasEncoder, Context.NativeHandle.ModelHandle.HasDecoder)
+            // Check if we should cancel the work, just before doing anything expensive (encode/decode)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Evaluate prompt in batch-size chunks
+            var n_past = 0;
+            var batch = new LLamaBatch();
+            var batchSize = (int)Context.Params.BatchSize;
+            for (var i = 0; i < tokens.Length; i += batchSize)
             {
-                case (true, false):
-                    {
-                        var result = await Context.EncodeAsync(batch, cancellationToken);
-                        if (result != EncodeResult.Ok)
-                            throw new RuntimeError($"Failed to encode: {result}");
-                        break;
-                    }
+                var n_eval = tokens.Length - i;
+                if (n_eval > batchSize)
+                    n_eval = batchSize;
 
-                case (false, true):
-                    {
-                        var result = await Context.DecodeAsync(batch, cancellationToken);
-                        if (result != DecodeResult.Ok)
-                            throw new RuntimeError($"Failed to decode: {result}");
-                        break;
-                    }
+                batch.Clear();
+                batch.AddRange(tokens.AsSpan(i, n_eval), n_past, LLamaSeqId.Zero, true);
+                n_past += n_eval;
 
-                default:
-                    throw new NotSupportedException("Unsupported model type");
+                // Run model
+                switch (Context.NativeHandle.ModelHandle.HasEncoder, Context.NativeHandle.ModelHandle.HasDecoder)
+                {
+                    case (true, false):
+                        {
+                            var result = await Context.EncodeAsync(batch, cancellationToken);
+                            if (result != EncodeResult.Ok)
+                                throw new RuntimeError($"Failed to encode: {result}");
+                            break;
+                        }
+
+                    case (false, true):
+                        {
+                            var result = await Context.DecodeAsync(batch, cancellationToken);
+                            if (result != DecodeResult.Ok)
+                                throw new RuntimeError($"Failed to decode: {result}");
+                            break;
+                        }
+
+                    default:
+                        throw new NotSupportedException("Unsupported model type");
+                }
             }
+
+            // Extract results
+            var poolingType = Context.NativeHandle.PoolingType;
+            var resultsCount = poolingType == LLamaPoolingType.None ? tokens.Length : 1;
+            var results = new List<float[]>(resultsCount);
+
+            if (poolingType == LLamaPoolingType.None)
+            {
+                var positions = batch.GetLogitPositions();
+                foreach (var (_, pos) in positions)
+                    results.Add(Context.NativeHandle.GetEmbeddingsIth(pos).ToArray());
+            }
+            else
+            {
+                results.Add(Context.NativeHandle.GetEmbeddingsSeq(LLamaSeqId.Zero).ToArray());
+            }
+
+            // Normalize the embeddings vector
+            // https://github.com/ggerganov/llama.cpp/blob/2891c8aa9af17f4ff636ff3868bc34ff72b56e25/examples/embedding/embedding.cpp#L92
+            foreach (var embedding in results)
+            {
+                embedding.EuclideanNormalization();
+            }
+
+            return (results, tokens.Length);
         }
-
-        // Extract results
-        var poolingType = Context.NativeHandle.PoolingType;
-        var resultsCount = poolingType == LLamaPoolingType.None ? tokens.Length : 1;
-        var results = new List<float[]>(resultsCount);
-
-        if (poolingType == LLamaPoolingType.None)
+        finally
         {
-            var positions = batch.GetLogitPositions();
-            foreach (var (_, pos) in positions)
-                results.Add(Context.NativeHandle.GetEmbeddingsIth(pos).ToArray());
+            Context.Dispose();
         }
-        else
-        {
-            results.Add(Context.NativeHandle.GetEmbeddingsSeq(LLamaSeqId.Zero).ToArray());
-        }
-
-        // Normalize the embeddings vector
-        // https://github.com/ggerganov/llama.cpp/blob/2891c8aa9af17f4ff636ff3868bc34ff72b56e25/examples/embedding/embedding.cpp#L92
-        foreach (var embedding in results)
-        {
-            embedding.EuclideanNormalization();
-        }
-
-        Context.Dispose();
-
-        return (results, tokens.Length);
     }
 }
