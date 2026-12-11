@@ -136,10 +136,11 @@ public sealed partial class LLamaEmbedder
             }
 
             // Extract results
-            var resultsCount = _poolingType == LLamaPoolingType.None ? tokens.Length : 1;
+            var poolingType = Context.NativeHandle.PoolingType;
+            var resultsCount = poolingType == LLamaPoolingType.None ? tokens.Length : 1;
             var results = new List<float[]>(resultsCount);
 
-            if (_poolingType == LLamaPoolingType.None)
+            if (poolingType == LLamaPoolingType.None)
             {
                 var positions = batch.GetLogitPositions();
                 foreach (var (_, pos) in positions)

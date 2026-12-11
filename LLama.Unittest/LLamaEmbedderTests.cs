@@ -111,6 +111,14 @@ public sealed class LLamaEmbedderTests
 
         var generator = (IEmbeddingGenerator<string, Embedding<float>>)embedder;
         await Assert.ThrowsAsync<NotSupportedException>(() => generator.GenerateAsync(["the kitten is kawaii"]));
+
+        var oversizedPrompt = string.Join(" ", Enumerable.Repeat("the kitten is kawaii", 1024));
+        await Assert.ThrowsAsync<ArgumentException>(() => embedder.GetEmbeddings(oversizedPrompt));
+        Assert.True(embedder.Context.NativeHandle.IsClosed);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => embedder.GetEmbeddings(
+            "the kitten is kawaii", new CancellationToken(canceled: true)));
+        Assert.True(embedder.Context.NativeHandle.IsClosed);
     }
 
     [Fact]
