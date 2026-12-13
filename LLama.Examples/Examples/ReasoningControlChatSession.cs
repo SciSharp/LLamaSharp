@@ -31,7 +31,7 @@ public class ReasoningControlChatSession
     /// </summary>
     public sealed class ReasoningHistoryTransform : IHistoryTransform
     {
-        private bool _isFirstTurn = true;
+        private ReasoningEffort? _lastEmittedEffort;
 
         /// <summary>
         /// Controls whether the assistant turn opens a <think> block (true)
@@ -41,10 +41,15 @@ public class ReasoningControlChatSession
         public bool EnableThinking { get; set; }
 
         /// <summary>
-        /// Reasoning effort injected into the leading system turn on turn 1.
-        /// (Qwen4 supports: Off, Low, High, XHigh.)
+        /// Non-off reasoning effort preserved for when EnableThinking is true.
+        /// (Qwen4 supports: Low, High, XHigh.)
         /// </summary>
         public ReasoningEffort Effort { get; }
+
+        /// <summary>
+        /// Effective reasoning effort sent to the model (Off when EnableThinking is false).
+        /// </summary>
+        public ReasoningEffort EffectiveEffort => EnableThinking ? Effort : ReasoningEffort.Off;
 
         /// <summary>
         /// Opening tag emitted when EnableThinking is true.
@@ -71,8 +76,8 @@ public class ReasoningControlChatSession
             string thinkClosedPrefill = "<think></think>",
             Func<ReasoningEffort, string>? effortInstructionFormatter = null)
         {
-            EnableThinking = enableThinking;
-            Effort = enableThinking ? effort : ReasoningEffort.Off;
+            EnableThinking = enableThinking && effort != ReasoningEffort.Off;
+            Effort = effort == ReasoningEffort.Off ? ReasoningEffort.Low : effort;
             ThinkOpenPrefill = thinkOpenPrefill;
             ThinkClosedPrefill = thinkClosedPrefill;
             EffortInstructionFormatter = effortInstructionFormatter ?? FormatQwen4Effort;
@@ -95,13 +100,14 @@ public class ReasoningControlChatSession
         {
             var sb = new StringBuilder();
 
-            if (_isFirstTurn)
+            var effectiveEffort = EffectiveEffort;
+            if (_lastEmittedEffort != effectiveEffort)
             {
-                // Qwen4 expects the reasoning effort directive in the leading system turn.
+                // Qwen4 expects the reasoning effort directive in a system turn; re-emit whenever it changes.
                 sb.Append("<|im_start|>system\n");
-                sb.Append(EffortInstructionFormatter(Effort));
+                sb.Append(EffortInstructionFormatter(effectiveEffort));
                 sb.Append("<|im_end|>\n");
-                _isFirstTurn = false;
+                _lastEmittedEffort = effectiveEffort;
             }
 
             foreach (var message in history.Messages)
@@ -151,7 +157,7 @@ public class ReasoningControlChatSession
         var enableInput = (Console.ReadLine() ?? "").Trim().ToLowerInvariant();
         var enableThinking = enableInput != "n";
 
-        var effort = ReasoningEffort.Off;
+        var effort = ReasoningEffort.Low;
         if (enableThinking)
         {
             Console.Write("Reasoning effort [low/high/xhigh] (default low): ");
@@ -200,7 +206,7 @@ public class ReasoningControlChatSession
         };
 
         Console.ForegroundColor = ConsoleColor.Yellow;
-        Console.WriteLine($"Session started (Thinking: {(enableThinking ? "ON" : "OFF")}, Effort: {reasoningTransform.Effort}).");
+        Console.WriteLine($"Session started (Thinking: {(reasoningTransform.EnableThinking ? "ON" : "OFF")}, Effort: {reasoningTransform.EffectiveEffort}).");
         Console.WriteLine("Commands: /think on | /think off | /template | exit");
 
         while (true)
@@ -219,7 +225,7 @@ public class ReasoningControlChatSession
             {
                 reasoningTransform.EnableThinking = true;
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine("Thinking enabled for subsequent turns.");
+                Console.WriteLine($"Thinking enabled (Effort: {reasoningTransform.EffectiveEffort}) for subsequent turns.");
                 continue;
             }
 
@@ -227,7 +233,7 @@ public class ReasoningControlChatSession
             {
                 reasoningTransform.EnableThinking = false;
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine("Thinking disabled for subsequent turns (<think></think> prefill).");
+                Console.WriteLine("Thinking disabled (Effort: Off, <think></think> prefill) for subsequent turns.");
                 continue;
             }
 
