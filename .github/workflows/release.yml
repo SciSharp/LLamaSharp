@@ -6,9 +6,6 @@ on:
     types:
       - completed
 
-env:
-  NUGET_API_TOKEN: ${{ secrets.LLAMA_SHARP_NUGET_KEY_REPO }}
-
 jobs:
   release_to_nuget:
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
@@ -27,10 +24,11 @@ jobs:
       run: |
         git config user.name Rinne
         git config user.email AsakusaRinne@gmail.com  
+    # Installs the nuget CLI that prepare_release.sh packs the backend .nuspec files with. It is given no API
+    # key: publishing uses only the one-hour key from the "NuGet login" step below.
     - name: Setup NuGet
       uses: nuget/setup-nuget@v1
       with:
-        nuget-api-key: $NUGET_API_TOKEN
         nuget-version: 'latest'
 
     - name: Check .NET info
