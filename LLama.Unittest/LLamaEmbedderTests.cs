@@ -301,6 +301,46 @@ public sealed class LLamaEmbedderTests
             Assert.True(Dot(chunked[i], single[i]) > 0.99f);
         }
     }
+	
+	[Fact]
+    public async Task MultiChunkLastPoolingEmbeddingsMatchSingleChunk()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string prompt = "The quick brown fox jumps over the lazy dog";
+
+        var chunkedParams = new ModelParams(Constants.GenerativeModelPath2)
+        {
+            ContextSize = 32,
+            BatchSize = 4,
+            UBatchSize = 4,
+            Threads = 4,
+            GpuLayerCount = Constants.CIGpuLayerCount,
+            PoolingType = LLamaPoolingType.Last,
+        };
+        var singleParams = new ModelParams(Constants.GenerativeModelPath2)
+        {
+            ContextSize = 32,
+            BatchSize = 32,
+            UBatchSize = 32,
+            Threads = 4,
+            GpuLayerCount = Constants.CIGpuLayerCount,
+            PoolingType = LLamaPoolingType.Last,
+        };
+
+        using var weights = LLamaWeights.LoadFromFile(chunkedParams);
+        using var chunkedEmbedder = new LLamaEmbedder(weights, chunkedParams);
+        using var singleEmbedder = new LLamaEmbedder(weights, singleParams);
+
+        var (chunked, chunkedTokens) = await chunkedEmbedder.GetEmbeddingsWithTokenCount(prompt, ct);
+        var (single, singleTokens) = await singleEmbedder.GetEmbeddingsWithTokenCount(prompt, ct);
+
+        Assert.True(chunkedTokens > 4);
+        Assert.Equal(singleTokens, chunkedTokens);
+        Assert.Single(chunked);
+        Assert.Single(single);
+        Assert.DoesNotContain(float.NaN, chunked[0]);
+        Assert.True(Dot(chunked[0], single[0]) > 0.99f);
+    }
 
     private async Task NonPooledEmbeddings(string modelPath)
     {

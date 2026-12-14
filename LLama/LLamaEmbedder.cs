@@ -251,7 +251,8 @@ public sealed partial class LLamaEmbedder
             }
             else
             {
-                batch.AddRange(tokens.AsSpan(i, n_eval), n_past, LLamaSeqId.Zero, true);
+                var isLastChunk = i + n_eval == tokens.Length;
+                batch.AddRange(tokens.AsSpan(i, n_eval), n_past, LLamaSeqId.Zero, isLastChunk);
                 n_past += n_eval;
             }
 
