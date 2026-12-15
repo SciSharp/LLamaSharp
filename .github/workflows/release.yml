@@ -6,13 +6,17 @@ on:
     types:
       - completed
 
-env:
-  NUGET_API_TOKEN: ${{ secrets.LLAMA_SHARP_NUGET_KEY_REPO }}
-
 jobs:
   release_to_nuget:
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-22.04
+    # nuget.org Trusted Publishing (#1429): the SciSharp policy for this repository requires this environment.
+    environment: nuget
+    # A job-level permissions block replaces the defaults: id-token: write lets NuGet/login request the job's
+    # GitHub OIDC token, and contents: write keeps mike's push of the docs to gh-pages working.
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
     - uses: actions/checkout@v6
@@ -20,10 +24,11 @@ jobs:
       run: |
         git config user.name Rinne
         git config user.email AsakusaRinne@gmail.com  
+    # Installs the nuget CLI that prepare_release.sh packs the backend .nuspec files with. It is given no API
+    # key: publishing uses only the one-hour key from the "NuGet login" step below.
     - name: Setup NuGet
       uses: nuget/setup-nuget@v1
       with:
-        nuget-api-key: $NUGET_API_TOKEN
         nuget-version: 'latest'
 
     - name: Check .NET info
@@ -51,8 +56,18 @@ jobs:
         name: "drop-ci-packages"
         path: './temp'
 
+    # Exchanges the job's OIDC token for a nuget.org API key valid for one hour, so it runs right before the
+    # push. `user` is the nuget.org account that registered the SciSharp organization's Trusted Publishing
+    # policy (SciSharp/LLamaSharp, release.yml, environment nuget); nuget.org only issues that policy's keys
+    # to it. The action masks the key before exposing it as an output.
+    - name: NuGet login (OIDC trusted publishing)
+      id: nuget-login
+      uses: NuGet/login@v1
+      with:
+        user: elibelash
+
     - name: Push LLamaSharp packages to nuget.org
-      run: dotnet nuget push ./temp/LLamaSharp*.nupkg --source https://www.nuget.org -k ${{ secrets.LLAMA_SHARP_NUGET_KEY_REPO }} --skip-duplicate
+      run: dotnet nuget push ./temp/LLamaSharp*.nupkg --source https://www.nuget.org -k ${{ steps.nuget-login.outputs.NUGET_API_KEY }} --skip-duplicate
 
     # Deploy the documentation to GitHub Pages
     - uses: actions/setup-python@v5
