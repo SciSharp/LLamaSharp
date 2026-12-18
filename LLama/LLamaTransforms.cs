@@ -1,5 +1,6 @@
 using LLama.Abstractions;
 using LLama.Common;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -226,6 +227,24 @@ namespace LLama
                 return new KeywordTextOutputStreamTransform(_keywords, _maxKeywordLength, _removeAllMatchedTokens);
             }
 
+            // Length of the longest ending of the text that is the beginning of a keyword
+            private int PendingKeywordLength(string text)
+            {
+                var pending = 0;
+                foreach (var keyword in _keywords)
+                {
+                    for (var n = Math.Min(keyword.Length - 1, text.Length); n > pending; n--)
+                    {
+                        if (text.EndsWith(keyword.Substring(0, n), StringComparison.Ordinal))
+                        {
+                            pending = n;
+                            break;
+                        }
+                    }
+                }
+                return pending;
+            }
+
             /// <inheritdoc />
             public async IAsyncEnumerable<string> TransformAsync(IAsyncEnumerable<string> tokens)
             {
@@ -249,15 +268,30 @@ namespace LLama
                             {
                                 current = current.Replace(keyword, "");
                             }
-                            yield return current;
+                            // The text left after the removal may end in the beginning of another
+                            // keyword; hold that ending back until the next token shows whether it completes one
+                            var pending = PendingKeywordLength(current);
+                            if (pending > 0)
+                            {
+                                window.Enqueue(current.Substring(current.Length - pending));
+                                current = current.Substring(0, current.Length - pending);
+                            }
+                            if (current.Length > 0 || pending == 0)
+                                yield return current;
                         }
                     }
                     if (current.Length >= _maxKeywordLength)
                     {
-                        int total = window.Count;
-                        for (int i = 0; i < total; i++)
+                        // Keep the tokens that end in the beginning of a keyword: the rest of it may be
+                        // in the next token, and releasing it now would let the keyword through.
+                        var windowText = string.Concat(window);
+                        var pending = PendingKeywordLength(windowText);
+                        var held = windowText.Length;
+                        while (window.Count > 0 && held - window.Peek().Length >= pending)
                         {
-                            yield return window.Dequeue();
+                            var released = window.Dequeue();
+                            held -= released.Length;
+                            yield return released;
                         }
                     }
                 }
