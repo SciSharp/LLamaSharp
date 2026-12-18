@@ -490,9 +490,9 @@ jobs:
         os: [ubuntu-22.04, windows-2022]
         cuda: ['12.9.2', '13.0.0']
         include:
-          # CUDA 12: trimmed arch set (50-virtual covers old low-end via PTX JIT; 103/121a are covered by the CUDA 13 build)
+          # CUDA 12: trimmed arch set (61/70-virtual keep dp4a/tensor-core paths for Pascal/Volta; 103/121a are covered by the CUDA 13 build)
           - cuda: '12.9.2'
-            cuda-define: '"-DCMAKE_CUDA_ARCHITECTURES=50-virtual;75-virtual;80-virtual;86-real;89-virtual"'
+            cuda-define: '"-DCMAKE_CUDA_ARCHITECTURES=50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-virtual"'
             win-sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "nvml_dev", "thrust", "visual_studio_integration"]'
           # CUDA 13: no cuda-define, rely on llama.cpp defaults
           - cuda: '13.0.0'
