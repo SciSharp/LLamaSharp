@@ -25,11 +25,14 @@ public static class LLamaExecutorExtensions
     public static IChatClient AsChatClient(
         this ILLamaExecutor executor,
         IHistoryTransform? historyTransform = null,
-        ITextStreamTransform? outputTransform = null) =>
-        new LLamaExecutorChatClient(
+        ITextStreamTransform? outputTransform = null)
+    {
+        return new LLamaExecutorChatClient(
             executor ?? throw new ArgumentNullException(nameof(executor)),
-            historyTransform, 
-            outputTransform);
+            historyTransform,
+            outputTransform
+        );
+    }
 
     private sealed class LLamaExecutorChatClient(
         ILLamaExecutor executor,
@@ -37,39 +40,42 @@ public static class LLamaExecutorExtensions
         ITextStreamTransform? outputTransform = null) : IChatClient
     {
         private static readonly ChatClientMetadata s_metadata = new(nameof(LLamaExecutorChatClient));
-        private static readonly InferenceParams s_defaultParams = new();
         private static readonly DefaultSamplingPipeline s_defaultPipeline = new();
         private static readonly string[] s_antiPrompts = ["User:", "Assistant:", "System:"];
-        [ThreadStatic]
-        private static Random? t_random;
 
-        private readonly ILLamaExecutor _executor = executor;
         private readonly IHistoryTransform _historyTransform = historyTransform ?? new AppendAssistantHistoryTransform();
-        private readonly ITextStreamTransform _outputTransform = outputTransform ??
-            new LLamaTransforms.KeywordTextOutputStreamTransform(s_antiPrompts);
+        private readonly ITextStreamTransform _outputTransform = outputTransform ?? new LLamaTransforms.KeywordTextOutputStreamTransform(s_antiPrompts);
 
         /// <inheritdoc/>
         public void Dispose() { }
 
         /// <inheritdoc/>
-        public object? GetService(Type serviceType, object? serviceKey = null) =>
-            serviceKey is not null ? null :
-            serviceType == typeof(ChatClientMetadata) ? s_metadata :
-            serviceType?.IsInstanceOfType(_executor) is true ? _executor :
-            serviceType?.IsInstanceOfType(this) is true ? this :
-            null;
+        public object? GetService(Type serviceType, object? serviceKey = null)
+        {
+            if (serviceKey is not null)
+                return null;
+            if (serviceType == typeof(ChatClientMetadata))
+                return s_metadata;
+            if (serviceType.IsInstanceOfType(executor))
+                return executor;
+            if (serviceType.IsInstanceOfType(this))
+                return this;
+
+            return null;
+        }
 
         /// <inheritdoc/>
         public async Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default
+        )
         {
-            var result = _executor.InferAsync(CreatePrompt(messages, options), CreateInferenceParams(options), cancellationToken);
+            var result = executor.InferAsync(CreatePrompt(messages, options), CreateInferenceParams(options), cancellationToken);
 
             StringBuilder text = new();
-            await foreach (var token in _outputTransform.TransformAsync(result))
-            {
+            await foreach (var token in _outputTransform.TransformAsync(result).WithCancellation(cancellationToken))
                 text.Append(token);
-            }
 
             var message = new ChatMessage(ChatRole.Assistant, text.ToString())
             {
@@ -86,10 +92,10 @@ public static class LLamaExecutorExtensions
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            var result = _executor.InferAsync(CreatePrompt(messages, options), CreateInferenceParams(options), cancellationToken);
+            var result = executor.InferAsync(CreatePrompt(messages, options), CreateInferenceParams(options), cancellationToken);
 
-            string messageId = Guid.NewGuid().ToString("N");
-            await foreach (var token in _outputTransform.TransformAsync(result))
+            var messageId = Guid.NewGuid().ToString("N");
+            await foreach (var token in _outputTransform.TransformAsync(result).WithCancellation(cancellationToken))
             {
                 yield return new(ChatRole.Assistant, token) 
                 {
@@ -109,7 +115,7 @@ public static class LLamaExecutorExtensions
 
             ChatHistory history = new();
 
-            if (_executor is not StatefulExecutorBase seb ||
+            if (executor is not StatefulExecutorBase seb ||
                 seb.GetStateData() is InteractiveExecutor.InteractiveExecutorState { IsPromptRun: true })
             {
                 foreach (var message in messages)
@@ -118,7 +124,8 @@ public static class LLamaExecutorExtensions
                         message.Role == ChatRole.System ? AuthorRole.System :
                         message.Role == ChatRole.Assistant ? AuthorRole.Assistant :
                         AuthorRole.User,
-                        string.Concat(message.Contents.OfType<TextContent>()));
+                        string.Concat(message.Contents.OfType<TextContent>())
+                    );
                 }
 
                 if (options?.Instructions is { } instructions)
@@ -139,7 +146,7 @@ public static class LLamaExecutorExtensions
         private InferenceParams CreateInferenceParams(ChatOptions? options)
         {
             var raw = options?.RawRepresentationFactory?.Invoke(this) as InferenceParams;
-            InferenceParams ip = raw ?? new();
+            var ip = raw ?? new();
 
             ip.AntiPrompts = [.. s_antiPrompts, .. ip.AntiPrompts];
             ip.MaxTokens = options?.MaxOutputTokens ?? (raw is null ? 256 : ip.MaxTokens); // arbitrary upper limit when no InferenceParams are given
@@ -163,7 +170,7 @@ public static class LLamaExecutorExtensions
                 LogitBias = (ip.SamplingPipeline as DefaultSamplingPipeline)?.LogitBias ?? s_defaultPipeline.LogitBias,
                 MinKeep = (ip.SamplingPipeline as DefaultSamplingPipeline)?.MinKeep ?? s_defaultPipeline.MinKeep,
                 MinP = (ip.SamplingPipeline as DefaultSamplingPipeline)?.MinP ?? s_defaultPipeline.MinP,
-                Seed = options?.Seed is long seed ? (uint)seed : (ip.SamplingPipeline as DefaultSamplingPipeline)?.Seed ?? (uint)(t_random ??= new()).Next(),
+                Seed = options?.Seed is long seed ? (uint)seed : (ip.SamplingPipeline as DefaultSamplingPipeline)?.Seed ?? (uint)RandomExtensions.Shared.Next(),
                 Temperature = options?.Temperature ?? (ip.SamplingPipeline as DefaultSamplingPipeline)?.Temperature ?? s_defaultPipeline.Temperature,
                 TopP = options?.TopP ?? (ip.SamplingPipeline as DefaultSamplingPipeline)?.TopP ?? s_defaultPipeline.TopP,
                 TopK = options?.TopK ?? (ip.SamplingPipeline as DefaultSamplingPipeline)?.TopK ?? s_defaultPipeline.TopK,
