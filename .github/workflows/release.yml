@@ -5,10 +5,19 @@ on:
     workflows: ["release-trigger"]
     types:
       - completed
+  # Manual run, used to repair a release whose push to nuget.org stopped partway (for example one package
+  # rejected as too large, so the packages after it were never pushed). Run it from the commit that was
+  # released, so the repaired packages match the ones already published.
+  workflow_dispatch:
+    inputs:
+      repair:
+        description: 'Repair an existing release: re-pack the version in LLamaSharp.csproj (it must already be on nuget.org) and push only the packages that are missing'
+        type: boolean
+        default: false
 
 jobs:
   release_to_nuget:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-22.04
     # nuget.org Trusted Publishing (#1429): the SciSharp policy for this repository requires this environment.
     environment: nuget
@@ -17,6 +26,10 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    env:
+      # 'true' only on a manual run with "repair" ticked. prepare_release.sh then requires the version to be
+      # published already (instead of refusing it), and the docs and Hugging Face steps are skipped.
+      RELEASE_REPAIR: ${{ github.event_name == 'workflow_dispatch' && inputs.repair }}
 
     steps:
     - uses: actions/checkout@v6
@@ -69,19 +82,25 @@ jobs:
     - name: Push LLamaSharp packages to nuget.org
       run: dotnet nuget push ./temp/LLamaSharp*.nupkg --source https://www.nuget.org -k ${{ steps.nuget-login.outputs.NUGET_API_KEY }} --skip-duplicate
 
-    # Deploy the documentation to GitHub Pages
+    # Deploy the documentation to GitHub Pages. A repair only fills in missing packages, so it skips this
+    # and the Hugging Face upload below: the original release already did both.
     - uses: actions/setup-python@v5
+      if: env.RELEASE_REPAIR != 'true'
       with:
         python-version: '3.13'
-    - run: echo "cache_id=$(date --utc '+%V')" >> $GITHUB_ENV 
+    - if: env.RELEASE_REPAIR != 'true'
+      run: echo "cache_id=$(date --utc '+%V')" >> $GITHUB_ENV
     - uses: actions/cache@v4
+      if: env.RELEASE_REPAIR != 'true'
       with:
         key: mkdocs-material-${{ env.cache_id }}
         path: .cache
         restore-keys: |
           mkdocs-material-
-    - run: pip install mkdocs==1.4.3 mkdocs-material mike==1.1.2 setuptools
-    - run: |
+    - if: env.RELEASE_REPAIR != 'true'
+      run: pip install mkdocs==1.4.3 mkdocs-material mike==1.1.2 setuptools
+    - if: env.RELEASE_REPAIR != 'true'
+      run: |
         git fetch origin gh-pages --depth=1
         version=$(cat ./temp/version.txt)
         mike deploy --push --update-aliases --force $version latest
@@ -89,6 +108,7 @@ jobs:
         
     # Upload the native binaries to huggingface (experimental)
     - name: Upload native binaries to huggingface
+      if: env.RELEASE_REPAIR != 'true'
       run: |
         pip install huggingface_hub
         llama_cpp_commit_hash=$(git submodule status llama.cpp | cut -c 2-7)
