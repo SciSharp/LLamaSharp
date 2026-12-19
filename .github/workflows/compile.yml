@@ -64,27 +64,27 @@ jobs:
           cmake .. ${{ env.COMMON_DEFINE }} ${{ env.LINUX_RPATH_DEFINE }} ${{ matrix.defines }}
           cmake --build . --config Release -j $(nproc) --target ggml ggml-base ggml-cpu llama mtmd
           ls -R
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libllama.so
           name: llama-bin-linux-${{ matrix.build }}-${{ matrix.arch }}.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml.so
           name: ggml-bin-linux-${{ matrix.build }}-${{ matrix.arch }}.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-base.so
           name: ggml-base-bin-linux-${{ matrix.build }}-${{ matrix.arch }}.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-cpu.so
           name: ggml-cpu-bin-linux-${{ matrix.build }}-${{ matrix.arch }}.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libmtmd.so
           name: mtmd-bin-linux-${{ matrix.build }}-${{ matrix.arch }}.so
@@ -129,27 +129,27 @@ jobs:
           cmake .. ${{ env.COMMON_DEFINE }} ${{ env.LINUX_RPATH_DEFINE }} ${{ matrix.defines }}
           cmake --build . --config Release -j $(nproc) --target ggml ggml-base ggml-cpu llama mtmd
           ls -R
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libllama.so
           name: llama-bin-musl-${{ matrix.build }}-x64.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml.so
           name: ggml-bin-musl-${{ matrix.build }}-x64.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-base.so
           name: ggml-base-bin-musl-${{ matrix.build }}-x64.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-cpu.so
           name: ggml-cpu-bin-musl-${{ matrix.build }}-x64.so
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libmtmd.so
           name: mtmd-bin-musl-${{ matrix.build }}-x64.so
@@ -187,31 +187,31 @@ jobs:
           tree /f
 
       - name: Upload artifacts (llama)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\llama.dll
           name: llama-bin-win-${{ matrix.build }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\ggml.dll
           name: ggml-bin-win-${{ matrix.build }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml-base)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\ggml-base.dll
           name: ggml-base-bin-win-${{ matrix.build }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml-cpu)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\ggml-cpu.dll
           name: ggml-cpu-bin-win-${{ matrix.build }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (mtmd)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\mtmd.dll
           name: mtmd-bin-win-${{ matrix.build }}-x64.dll
@@ -245,31 +245,31 @@ jobs:
           tree /f
 
       - name: Upload artifacts (llama)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\llama.dll
           name: llama-bin-win-${{ matrix.build }}-arm64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\ggml.dll
           name: ggml-bin-win-${{ matrix.build }}-arm64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml-base)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\ggml-base.dll
           name: ggml-base-bin-win-${{ matrix.build }}-arm64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml-cpu)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\ggml-cpu.dll
           name: ggml-cpu-bin-win-${{ matrix.build }}-arm64.dll
           if-no-files-found: error
       - name: Upload artifacts (mtmd)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: .\build\bin\Release\mtmd.dll
           name: mtmd-bin-win-${{ matrix.build }}-arm64.dll
@@ -330,70 +330,70 @@ jobs:
                 ls -R
           - name: Upload llama artifacts (Windows)
             if: ${{ matrix.os == 'windows-latest' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: .\build\bin\Release\llama.dll
                 name: llama-bin-win-vulkan-x64.dll
                 if-no-files-found: error
           - name: Upload ggml artifacts (Windows)
             if: ${{ matrix.os == 'windows-latest' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: .\build\bin\Release\ggml.dll
                 name: ggml-bin-win-vulkan-x64.dll
                 if-no-files-found: error
           - name: Upload ggml-base artifacts (Windows)
             if: ${{ matrix.os == 'windows-latest' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: .\build\bin\Release\ggml-base.dll
                 name: ggml-base-bin-win-vulkan-x64.dll
                 if-no-files-found: error
           - name: Upload ggml-vulkan artifacts (Windows)
             if: ${{ matrix.os == 'windows-latest' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: .\build\bin\Release\ggml-vulkan.dll
                 name: ggml-vulkan-bin-win-vulkan-x64.dll
                 if-no-files-found: error
           - name: Upload mtmd artifacts (Windows)
             if: ${{ matrix.os == 'windows-latest' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: .\build\bin\Release\mtmd.dll
                 name: mtmd-bin-win-vulkan-x64.dll
                 if-no-files-found: error
           - name: Upload llama artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-22.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libllama.so
                 name: llama-bin-linux-vulkan-x64.so
                 if-no-files-found: error
           - name: Upload ggml artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-22.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
               path: ./build/bin/libggml.so
               name: ggml-bin-linux-vulkan-x64.so
               if-no-files-found: error
           - name: Upload ggml-base artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-22.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libggml-base.so
                 name: ggml-base-bin-linux-vulkan-x64.so
                 if-no-files-found: error
           - name: Upload ggml-vulkan artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-22.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libggml-vulkan.so
                 name: ggml-vulkan-bin-linux-vulkan-x64.so
                 if-no-files-found: error
           - name: Upload mtmd artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-22.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libmtmd.so
                 name: mtmd-bin-linux-vulkan-x64.so
@@ -448,35 +448,35 @@ jobs:
                 ls -R
           - name: Upload llama artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-24.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libllama.so
                 name: llama-bin-linux-sycl-x64.so
                 if-no-files-found: error
           - name: Upload ggml artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-24.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
               path: ./build/bin/libggml.so
               name: ggml-bin-linux-sycl-x64.so
               if-no-files-found: error
           - name: Upload ggml-base artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-24.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libggml-base.so
                 name: ggml-base-bin-linux-sycl-x64.so
                 if-no-files-found: error
           - name: Upload ggml-sycl artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-24.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libggml-sycl.so
                 name: ggml-sycl-bin-linux-sycl-x64.so
                 if-no-files-found: error
           - name: Upload mtmd artifacts (Linux)
             if: ${{ matrix.os == 'ubuntu-24.04' }}
-            uses: actions/upload-artifact@v4
+            uses: actions/upload-artifact@v7.0.2
             with:
                 path: ./build/bin/libmtmd.so
                 name: mtmd-bin-linux-sycl-x64.so
@@ -488,11 +488,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, windows-2022]
-        cuda: ['12.4.0', '13.0.0']
+        cuda: ['12.9.2', '13.0.0']
         include:
-          - cuda: '12.4.0'
+          # CUDA 12: trimmed arch set (61/70-virtual keep dp4a/tensor-core paths for Pascal/Volta; 103/121a are covered by the CUDA 13 build)
+          - cuda: '12.9.2'
+            cuda-define: '"-DCMAKE_CUDA_ARCHITECTURES=50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-virtual"'
             win-sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "nvml_dev", "thrust", "visual_studio_integration"]'
+          # CUDA 13: no cuda-define, rely on llama.cpp defaults
           - cuda: '13.0.0'
+            cuda-define: ''
             win-sub-packages: '["nvcc", "crt", "nvvm", "cudart", "cublas", "cublas_dev", "nvml_dev", "thrust", "visual_studio_integration"]'
     runs-on: ${{ matrix.os }}
     steps:
@@ -527,8 +531,8 @@ jobs:
           echo "CMAKE_CXX_FLAGS is $CMAKE_CXX_FLAGS"
           mkdir build
           cd build
-          cmake .. ${{ env.COMMON_DEFINE }} -DGGML_CUDA=ON -DCMAKE_CUDA_FLAGS=-w
-          cmake --build . --config Release -j ${env:NUMBER_OF_PROCESSORS} --target ggml ggml-base ggml-cuda llama mtmd
+          cmake .. ${{ env.COMMON_DEFINE }} -DGGML_CUDA=ON ${{ matrix.cuda-define }} -DCMAKE_CUDA_FLAGS=-w
+          cmake --build . --config MinSizeRel -j ${env:NUMBER_OF_PROCESSORS} --target ggml ggml-base ggml-cuda llama mtmd
           ls -R
 
       - name: Build (Linux)
@@ -538,77 +542,81 @@ jobs:
           echo "CMAKE_CXX_FLAGS is $CMAKE_CXX_FLAGS"
           mkdir build
           cd build
-          cmake .. ${{ env.COMMON_DEFINE }} ${{ env.LINUX_RPATH_DEFINE }} -DGGML_CUDA=ON -DCMAKE_CUDA_FLAGS=-w
+          cmake .. ${{ env.COMMON_DEFINE }} ${{ env.LINUX_RPATH_DEFINE }} -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=MinSizeRel ${{ matrix.cuda-define }} -DCMAKE_CUDA_FLAGS=-w
           cmake --build . --config Release -j $(nproc) --target ggml ggml-base ggml-cuda llama mtmd
           ls -R
 
+      - name: Strip (Linux)
+        if: runner.os == 'Linux'
+        run: strip --strip-unneeded ./build/bin/*.so
+
       - name: Upload artifacts (Windows)
         if: ${{ matrix.os == 'windows-2022' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          path: .\build\bin\Release\llama.dll
+          path: .\build\bin\MinSizeRel\llama.dll
           name: llama-bin-win-cublas-cu${{ matrix.cuda }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml)
         if: ${{ matrix.os == 'windows-2022' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          path: .\build\bin\Release\ggml.dll
+          path: .\build\bin\MinSizeRel\ggml.dll
           name: ggml-bin-win-cublas-cu${{ matrix.cuda }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml-base)
         if: ${{ matrix.os == 'windows-2022' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          path: .\build\bin\Release\ggml-base.dll
+          path: .\build\bin\MinSizeRel\ggml-base.dll
           name: ggml-base-bin-win-cublas-cu${{ matrix.cuda }}-x64.dll
           if-no-files-found: error
       - name: Upload artifacts (ggml-cuda)
         if: ${{ matrix.os == 'windows-2022' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          path: .\build\bin\Release\ggml-cuda.dll
+          path: .\build\bin\MinSizeRel\ggml-cuda.dll
           name: ggml-cuda-bin-win-cublas-cu${{ matrix.cuda }}-x64.dll
           if-no-files-found: error
       - name: Upload mtmd artifacts (Windows)
         if: ${{ matrix.os == 'windows-2022' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          path: .\build\bin\Release\mtmd.dll
+          path: .\build\bin\MinSizeRel\mtmd.dll
           name: mtmd-bin-win-cublas-cu${{ matrix.cuda }}-x64.dll
           if-no-files-found: error
 
       - name: Upload artifacts (Linux)
         if: ${{ matrix.os == 'ubuntu-22.04' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libllama.so
           name: llama-bin-linux-cublas-cu${{ matrix.cuda }}-x64.so
           if-no-files-found: error
       - name: Upload artifacts ggml (Linux)
         if: ${{ matrix.os == 'ubuntu-22.04' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml.so
           name: ggml-bin-linux-cublas-cu${{ matrix.cuda }}-x64.so
           if-no-files-found: error
       - name: Upload artifacts ggml-base (Linux)
         if: ${{ matrix.os == 'ubuntu-22.04' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-base.so
           name: ggml-base-bin-linux-cublas-cu${{ matrix.cuda }}-x64.so
           if-no-files-found: error
       - name: Upload artifacts ggml-cuda (Linux)
         if: ${{ matrix.os == 'ubuntu-22.04' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-cuda.so
           name: ggml-cuda-bin-linux-cublas-cu${{ matrix.cuda }}-x64.so
           if-no-files-found: error
       - name: Upload mtmd artifacts (Linux)
         if: ${{ matrix.os == 'ubuntu-22.04' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libmtmd.so
           name: mtmd-bin-linux-cublas-cu${{ matrix.cuda }}-x64.so
@@ -651,44 +659,44 @@ jobs:
           cmake --build . --config Release -j $(sysctl -n hw.logicalcpu) ${{ matrix.targets }}
           ls -R
       - name: Upload ggml
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
             path: ./build/bin/libggml.dylib
             name: ggml-bin-osx-${{ matrix.build }}.dylib
             if-no-files-found: error
       - name: Upload ggml-base
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
             path: ./build/bin/libggml-base.dylib
             name: ggml-base-bin-osx-${{ matrix.build }}.dylib
             if-no-files-found: error
       - name: Upload ggml-cpu
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
             path: ./build/bin/libggml-cpu.dylib
             name: ggml-cpu-bin-osx-${{ matrix.build }}.dylib
             if-no-files-found: error
       - name: Upload ggml-metal
         if: ${{ matrix.build == 'arm64' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
             path: ./build/bin/libggml-metal.dylib
             name: ggml-metal-bin-osx-${{ matrix.build }}.dylib
             if-no-files-found: error
       - name: Upload ggml-blas
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
             path: ./build/bin/libggml-blas.dylib
             name: ggml-blas-bin-osx-${{ matrix.build }}.dylib
             if-no-files-found: error
       - name: Upload llama
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libllama.dylib
           name: llama-bin-osx-${{ matrix.build }}.dylib
           if-no-files-found: error
       - name: Upload mtmd
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libmtmd.dylib
           name: mtmd-bin-osx-${{ matrix.build }}.dylib
@@ -725,30 +733,30 @@ jobs:
           cmake ${{ env.COMMON_DEFINE }} ${{ env.CMAKE_FLAGS }} ${{ matrix.defines }} -B build
           cmake --build build --config Release -j $(nproc) --target ggml ggml-base ggml-cpu llama mtmd
       - name: Upload Llama
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libllama.so
           name: llama-bin-android-${{ matrix.build }}.so
       - name: Upload GGML
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml.so
           name: ggml-bin-android-${{ matrix.build }}.so
           if-no-files-found: error
       - name: Upload GGML Base
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-base.so
           name: ggml-base-bin-android-${{ matrix.build }}.so
           if-no-files-found: error
       - name: Upload GGML CPU
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libggml-cpu.so
           name: ggml-cpu-bin-android-${{ matrix.build }}.so
           if-no-files-found: error
       - name: Upload mtmd
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ./build/bin/libmtmd.so
           name: mtmd-bin-android-${{ matrix.build }}.so
@@ -904,11 +912,11 @@ jobs:
           cp artifacts/mtmd-bin-android-x86_64.so/libmtmd.so                  deps/android-x86_64/libmtmd.so
 
           # Windows CUDA
-          cp artifacts/ggml-bin-win-cublas-cu12.4.0-x64.dll/ggml.dll            deps/cu12.4.0/ggml.dll
-          cp artifacts/ggml-base-bin-win-cublas-cu12.4.0-x64.dll/ggml-base.dll  deps/cu12.4.0/ggml-base.dll
-          cp artifacts/ggml-cuda-bin-win-cublas-cu12.4.0-x64.dll/ggml-cuda.dll  deps/cu12.4.0/ggml-cuda.dll
-          cp artifacts/llama-bin-win-cublas-cu12.4.0-x64.dll/llama.dll          deps/cu12.4.0/llama.dll
-          cp artifacts/mtmd-bin-win-cublas-cu12.4.0-x64.dll/mtmd.dll            deps/cu12.4.0/mtmd.dll
+          cp artifacts/ggml-bin-win-cublas-cu12.9.2-x64.dll/ggml.dll            deps/cu12.4.0/ggml.dll
+          cp artifacts/ggml-base-bin-win-cublas-cu12.9.2-x64.dll/ggml-base.dll  deps/cu12.4.0/ggml-base.dll
+          cp artifacts/ggml-cuda-bin-win-cublas-cu12.9.2-x64.dll/ggml-cuda.dll  deps/cu12.4.0/ggml-cuda.dll
+          cp artifacts/llama-bin-win-cublas-cu12.9.2-x64.dll/llama.dll          deps/cu12.4.0/llama.dll
+          cp artifacts/mtmd-bin-win-cublas-cu12.9.2-x64.dll/mtmd.dll            deps/cu12.4.0/mtmd.dll
 
           cp artifacts/ggml-bin-win-cublas-cu13.0.0-x64.dll/ggml.dll            deps/cu13.0.0/ggml.dll
           cp artifacts/ggml-base-bin-win-cublas-cu13.0.0-x64.dll/ggml-base.dll  deps/cu13.0.0/ggml-base.dll
@@ -917,11 +925,11 @@ jobs:
           cp artifacts/mtmd-bin-win-cublas-cu13.0.0-x64.dll/mtmd.dll            deps/cu13.0.0/mtmd.dll
 
           # Linux CUDA
-          cp artifacts/ggml-bin-linux-cublas-cu12.4.0-x64.so/libggml.so              deps/cu12.4.0/libggml.so
-          cp artifacts/ggml-base-bin-linux-cublas-cu12.4.0-x64.so/libggml-base.so    deps/cu12.4.0/libggml-base.so
-          cp artifacts/ggml-cuda-bin-linux-cublas-cu12.4.0-x64.so/libggml-cuda.so    deps/cu12.4.0/libggml-cuda.so
-          cp artifacts/llama-bin-linux-cublas-cu12.4.0-x64.so/libllama.so            deps/cu12.4.0/libllama.so
-          cp artifacts/mtmd-bin-linux-cublas-cu12.4.0-x64.so/libmtmd.so              deps/cu12.4.0/libmtmd.so
+          cp artifacts/ggml-bin-linux-cublas-cu12.9.2-x64.so/libggml.so              deps/cu12.4.0/libggml.so
+          cp artifacts/ggml-base-bin-linux-cublas-cu12.9.2-x64.so/libggml-base.so    deps/cu12.4.0/libggml-base.so
+          cp artifacts/ggml-cuda-bin-linux-cublas-cu12.9.2-x64.so/libggml-cuda.so    deps/cu12.4.0/libggml-cuda.so
+          cp artifacts/llama-bin-linux-cublas-cu12.9.2-x64.so/libllama.so            deps/cu12.4.0/libllama.so
+          cp artifacts/mtmd-bin-linux-cublas-cu12.9.2-x64.so/libmtmd.so              deps/cu12.4.0/libmtmd.so
 
           cp artifacts/ggml-bin-linux-cublas-cu13.0.0-x64.so/libggml.so              deps/cu13.0.0/libggml.so
           cp artifacts/ggml-base-bin-linux-cublas-cu13.0.0-x64.so/libggml-base.so    deps/cu13.0.0/libggml-base.so
@@ -951,7 +959,7 @@ jobs:
           cp artifacts/mtmd-bin-linux-vulkan-x64.so/libmtmd.so                deps/vulkan/libmtmd.so
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: deps/
           name: deps
