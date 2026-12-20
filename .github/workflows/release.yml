@@ -79,8 +79,25 @@ jobs:
       with:
         user: elibelash
 
+    # One package at a time, so a package nuget.org rejects (for example one over the size limit) doesn't stop
+    # the packages after it from being published. Packages already on nuget.org are skipped (--skip-duplicate),
+    # which is what makes a repair run fill in only the missing ones. Fails at the end, naming every package
+    # that was not published.
     - name: Push LLamaSharp packages to nuget.org
-      run: dotnet nuget push ./temp/LLamaSharp*.nupkg --source https://www.nuget.org -k ${{ steps.nuget-login.outputs.NUGET_API_KEY }} --skip-duplicate
+      env:
+        NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+      run: |
+        failed=""
+        for package in ./temp/LLamaSharp*.nupkg; do
+          if ! dotnet nuget push "$package" --source https://www.nuget.org -k "$NUGET_API_KEY" --skip-duplicate; then
+            failed="$failed $(basename "$package")"
+          fi
+        done
+        if [ -n "$failed" ]; then
+          echo "These packages were not published:$failed"
+          echo "Fix them, then run auto-release manually with \"repair\" ticked to push only the missing packages."
+          exit 1
+        fi
 
     # Deploy the documentation to GitHub Pages. A repair only fills in missing packages, so it skips this
     # and the Hugging Face upload below: the original release already did both.
