@@ -49,6 +49,7 @@ database will throw an error.
 using CommunityToolkit.VectorData.SqliteVec;
 using LLama.Abstractions;
 using LLama.Common;
+using LLama.Extensions;
 using Microsoft.Agents.AI;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;

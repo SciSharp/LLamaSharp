@@ -7,7 +7,7 @@ using Moq;
 namespace LLama.Unittest;
 
 /// <summary>
-/// Exercise the v1.0.0 ABI against the loaded native libraries without model downloads.
+/// Exercise the v1.1.1 ABI against the loaded native libraries without model downloads.
 /// </summary>
 public class NativeCompatibilityTests
 {
@@ -17,7 +17,7 @@ public class NativeCompatibilityTests
     [Fact]
     public void NativeVersionMatchesBindings()
     {
-        Assert.StartsWith("1.0.0", Marshal.PtrToStringUTF8(NativeApi.llama_version()));
+        Assert.StartsWith("1.1.1", Marshal.PtrToStringUTF8(NativeApi.llama_version()));
     }
 
     /// <summary>
@@ -51,7 +51,14 @@ public class NativeCompatibilityTests
         Assert.True(parameters.offload_kqv);
         Assert.False(parameters.kv_unified);
         Assert.Equal(IntPtr.Zero, parameters.ctx_other);
-        Assert.Equal(GGMLType.GGML_TYPE_COUNT, LLamaModelQuantizeParams.Default().output_tensor_type);
+
+        var quantize = LLamaModelQuantizeParams.Default();
+        Assert.Equal(GGMLType.GGML_TYPE_COUNT, quantize.output_tensor_type);
+        Assert.Equal(IntPtr.Zero, quantize.activations);
+        Assert.Equal(-1f, quantize.target_bpw);
+        Assert.Equal(-1L, quantize.target_size);
+        Assert.Equal(IntPtr.Zero, quantize.abort_callback);
+        Assert.Equal(IntPtr.Zero, quantize.abort_callback_data);
     }
 
     /// <summary>
@@ -75,6 +82,7 @@ public class NativeCompatibilityTests
         Assert.Equal(4f, options.video_params.fps_target);
         Assert.Equal(5000, options.video_params.timestamp_interval_ms);
         Assert.False(options.video_params.no_soundtrack);
+        Assert.Equal(IntPtr.Zero, options.video_params.decoder);
     }
 
     /// <summary>

@@ -267,6 +267,8 @@ If you want to compile llama.cpp yourself you **must** use the exact commit ID l
 | v0.29.0 |  | [`815a2a5915f22ce6a760c676389c5dfe8535c08f`](https://github.com/ggerganov/llama.cpp/tree/815a2a5915f22ce6a760c676389c5dfe8535c08f)
 | v0.30.0 |  | [`815a2a5915f22ce6a760c676389c5dfe8535c08f`](https://github.com/ggerganov/llama.cpp/tree/815a2a5915f22ce6a760c676389c5dfe8535c08f) (With Cuda 13)
 | v1.0.0 |  | [v1.0.0 (`b1b770d9`)](https://github.com/ggml-org/llama.cpp/tree/b1b770d90d94cad9e9ea5b993bdbc383a522fb28) |
+| ~~v1.1.1~~ |  | [v1.1.1 (`1579b025`)](https://github.com/ggml-org/llama.cpp/commit/1579b02545274244eb159d204218d8dfab37baf0) |
+| v1.1.2 |  | [v1.1.1 (`1579b025`)](https://github.com/ggml-org/llama.cpp/commit/1579b02545274244eb159d204218d8dfab37baf0) |
 
 ## License
 

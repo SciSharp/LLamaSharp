@@ -316,6 +316,37 @@ public static SafeLlamaModelHandle LoadFromFile(string modelPath, LLamaModelPara
 
 [RuntimeError](./llama.exceptions.runtimeerror.md)<br>
 
+### **LoadFromSplits(IReadOnlyList&lt;String&gt;, LLamaModelParams)**
+
+Load a model from multiple split files into memory (supports custom naming schemes and sidecar shards such as PLE/Engram files).
+ The paths must be provided in the correct order.
+
+```csharp
+public static SafeLlamaModelHandle LoadFromSplits(IReadOnlyList<string> modelPaths, LLamaModelParams lparams)
+```
+
+#### Parameters
+
+`modelPaths` [IReadOnlyList&lt;String&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ireadonlylist-1)<br>
+Ordered paths to the GGUF split files.
+
+`lparams` [LLamaModelParams](./llama.native.llamamodelparams.md)<br>
+Native model parameters.
+
+#### Returns
+
+[SafeLlamaModelHandle](./llama.native.safellamamodelhandle.md)<br>
+
+#### Exceptions
+
+[ArgumentNullException](https://learn.microsoft.com/en-us/dotnet/api/system.argumentnullexception)<br>
+
+[ArgumentException](https://learn.microsoft.com/en-us/dotnet/api/system.argumentexception)<br>
+
+[InvalidOperationException](https://learn.microsoft.com/en-us/dotnet/api/system.invalidoperationexception)<br>
+
+[LoadWeightsFailedException](./llama.exceptions.loadweightsfailedexception.md)<br>
+
 ### **SaveToFile(String)**
 
 Save this model to a file

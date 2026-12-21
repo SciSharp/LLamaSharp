@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using LLama.Abstractions;
 using LLama.Common;
+using LLama.Extensions;
 using LLama.Native;
 using LLama.Sampling;
 using Microsoft.Extensions.AI;

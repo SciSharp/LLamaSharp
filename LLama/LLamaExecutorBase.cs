@@ -543,6 +543,7 @@ namespace LLama
         {
             cancellationToken.ThrowIfCancellationRequested();
             inferenceParams ??= new InferenceParams();
+            _decoder.DecodeSpecialTokens = inferenceParams.DecodeSpecialTokens;
 
             var args = new InferStateArgs
             {

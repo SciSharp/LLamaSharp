@@ -155,6 +155,62 @@ Thrown if weights failed to load for any reason. e.g. Invalid file format or loa
 [OperationCanceledException](https://learn.microsoft.com/en-us/dotnet/api/system.operationcanceledexception)<br>
 Thrown if the cancellation token is cancelled.
 
+### **LoadFromSplits(IModelParams, IReadOnlyList&lt;String&gt;)**
+
+Load weights from multiple split files into memory (supports custom naming schemes and sidecar shards such as PLE/Engram files).
+ The paths must be provided in the correct order.
+
+```csharp
+public static LLamaWeights LoadFromSplits(IModelParams params, IReadOnlyList<string> modelPaths)
+```
+
+#### Parameters
+
+`params` [IModelParams](./llama.abstractions.imodelparams.md)<br>
+Parameters to use to load the model.
+
+`modelPaths` [IReadOnlyList&lt;String&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ireadonlylist-1)<br>
+Ordered paths to the GGUF split files.
+
+#### Returns
+
+[LLamaWeights](./llama.llamaweights.md)<br>
+
+### **LoadFromSplitsAsync(IModelParams, IReadOnlyList&lt;String&gt;, CancellationToken, IProgress&lt;Single&gt;)**
+
+Load weights from multiple split files into memory asynchronously (supports custom naming schemes and sidecar shards such as PLE/Engram files).
+ The paths must be provided in the correct order.
+
+```csharp
+public static async Task<LLamaWeights> LoadFromSplitsAsync(IModelParams params, IReadOnlyList<string> modelPaths, CancellationToken token = null, IProgress<float>? progressReporter = null)
+```
+
+#### Parameters
+
+`params` [IModelParams](./llama.abstractions.imodelparams.md)<br>
+Parameters to use to load the model.
+
+`modelPaths` [IReadOnlyList&lt;String&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ireadonlylist-1)<br>
+Ordered paths to the GGUF split files.
+
+`token` [CancellationToken](https://learn.microsoft.com/en-us/dotnet/api/system.threading.cancellationtoken)<br>
+A cancellation token that can interrupt model loading.
+
+`progressReporter` [IProgress&lt;Single&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.iprogress-1)?<br>
+Receives progress updates as the model loads (0 to 1).
+
+#### Returns
+
+[Task&lt;LLamaWeights&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task-1)<br>
+
+#### Exceptions
+
+[LoadWeightsFailedException](./llama.exceptions.loadweightsfailedexception.md)<br>
+Thrown if weights failed to load for any reason. e.g. Invalid file format or loading cancelled.
+
+[OperationCanceledException](https://learn.microsoft.com/en-us/dotnet/api/system.operationcanceledexception)<br>
+Thrown if the cancellation token is cancelled.
+
 ### **Dispose()**
 
 ```csharp

@@ -21,75 +21,222 @@ public sealed partial class LLamaEmbedder
     public int EmbeddingSize { get; private set; }
 
     /// <summary>
-    /// LLama Context
+    /// LLama Context. When <c>keepContextAlive</c> is <c>false</c>, this context is disposed between calls to reduce memory usage.
     /// </summary>
     public LLamaContext Context { get; private set; }
 
-    private LLamaWeights _weights;
-    private IContextParams _params;
-    private ILogger? _logger;
+    private readonly LLamaWeights _weights;
+    private readonly IContextParams _params;
+    private readonly ILogger? _logger;
+    private readonly LLamaPoolingType _poolingType;
+    private readonly bool _keepContextAlive;
+    private readonly SemaphoreSlim _semaphore = new(1, 1);
+    private int _disposed;
+
+    /// <summary>
+    /// Create a new embedder, using the given LLamaWeights.
+    /// The underlying <see cref="LLamaContext"/> is disposed between calls to reduce memory usage.
+    /// </summary>
+    /// <param name="weights"></param>
+    /// <param name="params"></param>
+    /// <param name="logger"></param>
+    public LLamaEmbedder(LLamaWeights weights, IContextParams @params, ILogger? logger = null)
+        : this(weights, @params, keepContextAlive: false, logger)
+    {
+    }
 
     /// <summary>
     /// Create a new embedder, using the given LLamaWeights
     /// </summary>
     /// <param name="weights"></param>
     /// <param name="params"></param>
+    /// <param name="keepContextAlive">
+    /// If <c>true</c>, keeps the underlying <see cref="LLamaContext"/> allocated for the lifetime of this embedder to avoid
+    /// context re-creation overhead across calls. If <c>false</c>, disposes the context between calls to reduce memory usage.
+    /// </param>
     /// <param name="logger"></param>
-    public LLamaEmbedder(LLamaWeights weights, IContextParams @params, ILogger? logger = null)
+    public LLamaEmbedder(LLamaWeights weights, IContextParams @params, bool keepContextAlive, ILogger? logger = null)
     {
+        if (weights is null)
+            throw new ArgumentNullException(nameof(weights));
+        if (@params is null)
+            throw new ArgumentNullException(nameof(@params));
         if (@params.UBatchSize != @params.BatchSize)
             throw new ArgumentException("For non-causal models, batch size must be equal to ubatch size", nameof(@params));
         if (weights.NativeHandle is { HasEncoder: true, HasDecoder: true })
             throw new NotSupportedException("Computing embeddings in encoder-decoder models is not supported");
 
-        Context = weights.CreateContext(@params, logger);
-        EmbeddingSize = Context.EmbeddingSize;
-        Context.Dispose();
         _weights = weights;
         _params = @params;
         _logger = logger;
+        _keepContextAlive = keepContextAlive;
+
+        Context = weights.CreateContext(@params, logger);
+        try
+        {
+            Context.NativeHandle.SetEmbeddings(true);
+            EmbeddingSize = Context.EmbeddingSize;
+            _poolingType = Context.NativeHandle.PoolingType;
+        }
+        catch
+        {
+            Context.Dispose();
+            throw;
+        }
+
+        if (!_keepContextAlive)
+            Context.Dispose();
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        Context.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        _semaphore.Wait();
+        try
+        {
+            Context.Dispose();
+        }
+        finally
+        {
+            _semaphore.Release();
+        }
     }
 
     /// <summary>
     /// Get high dimensional embedding vectors for the given text. Depending on the pooling type used when constructing
     /// this <see cref="LLamaEmbedder"/> this may return an embedding vector per token, or one single embedding vector for the entire string.
     /// </summary>
-    /// <remarks>Embedding vectors are not normalized, consider using one of the extensions in <see cref="SpanNormalizationExtensions"/>.</remarks>
+    /// <remarks>Embedding vectors are Euclidean (L2) normalized.</remarks>
     /// <param name="input"></param>
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
+    /// <exception cref="ArgumentNullException"></exception>
+    /// <exception cref="ArgumentException"></exception>
     /// <exception cref="RuntimeError"></exception>
     /// <exception cref="NotSupportedException"></exception>
+    /// <exception cref="ObjectDisposedException"></exception>
     public async Task<IReadOnlyList<float[]>> GetEmbeddings(string input, CancellationToken cancellationToken = default) =>
         (await GetEmbeddingsWithTokenCount(input, cancellationToken).ConfigureAwait(false)).Embeddings;
 
-    private async Task<(IReadOnlyList<float[]> Embeddings, int Tokens)> GetEmbeddingsWithTokenCount(string input, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Get high dimensional embedding vectors and the tokenized input length for the given text. Depending on the pooling type used when
+    /// constructing this <see cref="LLamaEmbedder"/> this may return an embedding vector per token, or one single embedding vector for the entire string.
+    /// </summary>
+    /// <remarks>Embedding vectors are Euclidean (L2) normalized.</remarks>
+    /// <param name="input"></param>
+    /// <param name="cancellationToken"></param>
+    /// <returns>A tuple containing the embedding vector(s) and the number of input tokens.</returns>
+    /// <exception cref="ArgumentNullException"></exception>
+    /// <exception cref="ArgumentException"></exception>
+    /// <exception cref="RuntimeError"></exception>
+    /// <exception cref="NotSupportedException"></exception>
+    /// <exception cref="ObjectDisposedException"></exception>
+    public async Task<(IReadOnlyList<float[]> Embeddings, int Tokens)> GetEmbeddingsWithTokenCount(string input, CancellationToken cancellationToken = default)
     {
-        // Ensure the context from last time is disposed (it always should be)
-        if (!Context.NativeHandle.IsClosed)
-            Context.Dispose();
+        if (input is null)
+            throw new ArgumentNullException(nameof(input));
 
-        Context = _weights.CreateContext(_params, _logger);
-        Context.NativeHandle.SetEmbeddings(true);
+        ThrowIfDisposed();
+
+        await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ThrowIfDisposed();
+
+            var context = AcquireContext(out var shouldDispose);
+            try
+            {
+                return await GetEmbeddingsCore(context, new LLamaBatch(), input, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (shouldDispose)
+                    context.Dispose();
+            }
+        }
+        finally
+        {
+            _semaphore.Release();
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            throw new ObjectDisposedException(nameof(LLamaEmbedder));
+    }
+
+    private LLamaContext AcquireContext(out bool shouldDispose)
+    {
+        if (_keepContextAlive)
+        {
+            if (Context.NativeHandle.IsClosed)
+            {
+                var keptContext = _weights.CreateContext(_params, _logger);
+                try
+                {
+                    keptContext.NativeHandle.SetEmbeddings(true);
+                }
+                catch
+                {
+                    keptContext.Dispose();
+                    throw;
+                }
+
+                Context = keptContext;
+            }
+
+            shouldDispose = false;
+            return Context;
+        }
+
+        var context = _weights.CreateContext(_params, _logger);
+        try
+        {
+            context.NativeHandle.SetEmbeddings(true);
+        }
+        catch
+        {
+            context.Dispose();
+            throw;
+        }
+
+        shouldDispose = true;
+        return context;
+    }
+
+    private async Task<(IReadOnlyList<float[]> Embeddings, int Tokens)> GetEmbeddingsCore(
+        LLamaContext context,
+        LLamaBatch batch,
+        string input,
+        CancellationToken cancellationToken)
+    {
+        // Clear any KV/memory state left over from a previous input when reusing a context
+        context.NativeHandle.MemoryClear(true);
 
         // Add all of the tokens to the batch
-        var tokens = Context.Tokenize(input, special: true);
-        if (tokens.Length > Context.ContextSize)
-            throw new ArgumentException($"Embedding prompt is longer than the context window ({tokens.Length} > {Context.ContextSize})", nameof(input));
+        var tokens = context.Tokenize(input, special: true);
+        if (tokens.Length == 0)
+            throw new ArgumentException("Embedding prompt produced no tokens.", nameof(input));
+        if (tokens.Length > context.ContextSize)
+            throw new ArgumentException($"Embedding prompt is longer than the context window ({tokens.Length} > {context.ContextSize})", nameof(input));
 
         // Check if we should cancel the work, just before doing anything expensive (encode/decode)
         cancellationToken.ThrowIfCancellationRequested();
 
         // Evaluate prompt in batch-size chunks
         var n_past = 0;
-        var batch = new LLamaBatch();
-        var batchSize = (int)Context.Params.BatchSize;
+        var batchSize = (int)context.Params.BatchSize;
+        var hasEncoder = _weights.NativeHandle.HasEncoder;
+        var hasDecoder = _weights.NativeHandle.HasDecoder;
+
+        var poolingType = context.NativeHandle.PoolingType;
+        var resultsCount = poolingType == LLamaPoolingType.None ? tokens.Length : 1;
+        var results = new List<float[]>(resultsCount);
+
         for (var i = 0; i < tokens.Length; i += batchSize)
         {
             var n_eval = tokens.Length - i;
@@ -97,15 +244,24 @@ public sealed partial class LLamaEmbedder
                 n_eval = batchSize;
 
             batch.Clear();
-            batch.AddRange(tokens.AsSpan(i, n_eval), n_past, LLamaSeqId.Zero, true);
-            n_past += n_eval;
+            if (poolingType == LLamaPoolingType.None)
+            {
+                for (var j = 0; j < n_eval; j++)
+                    batch.Add(tokens[i + j], n_past++, LLamaSeqId.Zero, true);
+            }
+            else
+            {
+                var isLastChunk = i + n_eval == tokens.Length;
+                batch.AddRange(tokens.AsSpan(i, n_eval), n_past, LLamaSeqId.Zero, isLastChunk);
+                n_past += n_eval;
+            }
 
             // Run model
-            switch (Context.NativeHandle.ModelHandle.HasEncoder, Context.NativeHandle.ModelHandle.HasDecoder)
+            switch (hasEncoder, hasDecoder)
             {
                 case (true, false):
                     {
-                        var result = await Context.EncodeAsync(batch, cancellationToken);
+                        var result = await context.EncodeAsync(batch, cancellationToken).ConfigureAwait(false);
                         if (result != EncodeResult.Ok)
                             throw new RuntimeError($"Failed to encode: {result}");
                         break;
@@ -113,7 +269,7 @@ public sealed partial class LLamaEmbedder
 
                 case (false, true):
                     {
-                        var result = await Context.DecodeAsync(batch, cancellationToken);
+                        var result = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
                         if (result != DecodeResult.Ok)
                             throw new RuntimeError($"Failed to decode: {result}");
                         break;
@@ -122,22 +278,17 @@ public sealed partial class LLamaEmbedder
                 default:
                     throw new NotSupportedException("Unsupported model type");
             }
+
+            if (poolingType == LLamaPoolingType.None)
+            {
+                for (var j = 0; j < n_eval; j++)
+                    results.Add(context.NativeHandle.GetEmbeddingsIth(j).ToArray());
+            }
         }
 
-        // Extract results
-        var poolingType = Context.NativeHandle.PoolingType;
-        var resultsCount = poolingType == LLamaPoolingType.None ? tokens.Length : 1;
-        var results = new List<float[]>(resultsCount);
-
-        if (poolingType == LLamaPoolingType.None)
+        if (poolingType != LLamaPoolingType.None)
         {
-            var positions = batch.GetLogitPositions();
-            foreach (var (_, pos) in positions)
-                results.Add(Context.NativeHandle.GetEmbeddingsIth(pos).ToArray());
-        }
-        else
-        {
-            results.Add(Context.NativeHandle.GetEmbeddingsSeq(LLamaSeqId.Zero).ToArray());
+            results.Add(context.NativeHandle.GetEmbeddingsSeq(LLamaSeqId.Zero).ToArray());
         }
 
         // Normalize the embeddings vector
@@ -146,8 +297,6 @@ public sealed partial class LLamaEmbedder
         {
             embedding.EuclideanNormalization();
         }
-
-        Context.Dispose();
 
         return (results, tokens.Length);
     }
