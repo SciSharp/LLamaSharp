@@ -1,5 +1,6 @@
 using LLama.Common;
 using LLama.Native;
+using LLama.Sampling;
 using Spectre.Console;
 using System.Diagnostics;
 using System.Text;
@@ -40,7 +41,8 @@ namespace LLama.Examples.Examples
             string prompt = "The following is a list of numbers from 1 to 500: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,",
             int maxTokens = 128,
             int draftTokens = 16,
-            bool useMtp = false)
+            bool useMtp = false,
+            int targetGpuLayerCount = -1)
         {
             // Check if the user provided a distinct draft file (prevents accidental double-loading)
             bool isSeparateDraft = !string.Equals(targetModelPath, draftModelPath, StringComparison.OrdinalIgnoreCase);
@@ -63,7 +65,7 @@ namespace LLama.Examples.Examples
                 throw new ArgumentOutOfRangeException(nameof(draftTokens), "Draft token budget must be greater than zero.");
 
             // First load the draft model that it can be fully loaded into the GPU.
-            // Then, load the target model and distribute the layers as needed (GPUs, COU).
+            // Then, load the target model and distribute the layers as needed (GPUs, CPU).
 
             #region draft model
             // Always use draftModelPath here so Gemma 4 loads the correct assistant GGUF
@@ -94,80 +96,80 @@ namespace LLama.Examples.Examples
             }
             #endregion
 
-            #region target model
-            var targetParams = new ModelParams(targetModelPath)
-            {
-                ContextSize = 4096,
-                BatchSize = 512,
-                LoadMTP = useMtp,
-                GpuLayerCount = 20,
-                MainGpu = 0,
-                UBatchSize = 512,
-                SplitMode = GPUSplitMode.Layer,
-                SeqMax = (uint)(draftTokens + 1),
-                ContextType = LLamaContextType.Default,
-
-                // NATIVE PERFORMANCE OPTIMIZERS
-                // llama.cpp explicitly warns that KVUnified=true can cause bad performance when SeqMax > 1
-                KVUnified = false,
-                SwaFull = true
-            };
-
-            using var targetWeights = LLamaWeights.LoadFromFile(targetParams);
-
-            int detectedMtpHeads = 0;
-
-            // MTP AUTO-DETECT (works for both bundled MTP in targetWeights and split MTP in draftWeights)
-            if (useMtp)
-            {
-                detectedMtpHeads = NativeApi.llama_model_n_layer_nextn((draftWeights ?? targetWeights).NativeHandle.DangerousGetHandle());
-                if (detectedMtpHeads <= 0 && draftWeights != null)
-                    detectedMtpHeads = NativeApi.llama_model_n_layer_nextn(targetWeights.NativeHandle.DangerousGetHandle());
-
-                if (detectedMtpHeads <= 0)
-                {
-                    Console.ForegroundColor = ConsoleColor.Red;
-                    Console.WriteLine("\n[Error] MTP mode was requested, but neither the target nor draft GGUF exposes NextN/MTP layers (llama_model_n_layer_nextn == 0).");
-                    Console.WriteLine("        Please select an MTP-enabled GGUF (e.g., Qwen3.5-4B-MTP-Q4_K_M.gguf or Gemma-4 + mtp-gemma-4),");
-                    Console.WriteLine("        or switch to Dual-Model speculation with a smaller same-family draft model.");
-                    Console.ResetColor();
-
-                    draftWeights?.Dispose();
-                    return;
-                }
-
-                Console.WriteLine($"[Info] Detected {detectedMtpHeads} NextN/MTP head(s).");
-            }
-            else if (draftWeights != null)
-            {
-                // Early sanity check for Dual-Model tokenizer & vocabulary compatibility
-                targetWeights.Metadata.TryGetValue("tokenizer.ggml.model", out var tgtTok);
-                draftWeights.Metadata.TryGetValue("tokenizer.ggml.model", out var dftTok);
-                targetWeights.Metadata.TryGetValue("tokenizer.ggml.pre", out var tgtPre);
-                draftWeights.Metadata.TryGetValue("tokenizer.ggml.pre", out var dftPre);
-
-                int tgtVocabSize = targetWeights.Vocab.Count;
-                int dftVocabSize = draftWeights.Vocab.Count;
-
-                bool mismatch =
-                    !string.Equals(tgtTok, dftTok, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(tgtPre, dftPre, StringComparison.OrdinalIgnoreCase) ||
-                    tgtVocabSize != dftVocabSize;
-
-                if (mismatch)
-                {
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.WriteLine($"\n[Warning] Tokenizer/vocab mismatch detected!");
-                    Console.WriteLine($"          Target: model='{tgtTok}', pre='{tgtPre}', vocab={tgtVocabSize}");
-                    Console.WriteLine($"          Draft : model='{dftTok}', pre='{dftPre}', vocab={dftVocabSize}");
-                    Console.WriteLine("          Dual-Model speculation requires target and draft models from the same tokenizer family.");
-                    Console.ResetColor();
-                }
-            }
-            #endregion
-
             try
             {
+                #region target model
+                var targetParams = new ModelParams(targetModelPath)
+                {
+                    ContextSize = 4096,
+                    BatchSize = 512,
+                    LoadMTP = useMtp,
+                    GpuLayerCount = targetGpuLayerCount,
+                    MainGpu = 0,
+                    UBatchSize = 512,
+                    SplitMode = targetGpuLayerCount < 0 ? GPUSplitMode.Layer : GPUSplitMode.Layer,
+                    SeqMax = (uint)(draftTokens + 1),
+                    ContextType = LLamaContextType.Default,
+
+                    // NATIVE PERFORMANCE OPTIMIZERS
+                    // llama.cpp explicitly warns that KVUnified=true can cause bad performance when SeqMax > 1
+                    KVUnified = false,
+                    SwaFull = true
+                };
+
+                using var targetWeights = LLamaWeights.LoadFromFile(targetParams);
+
+                int detectedMtpHeads = 0;
+
+                // MTP AUTO-DETECT (works for both bundled MTP in targetWeights and split MTP in draftWeights)
+                if (useMtp)
+                {
+                    detectedMtpHeads = NativeApi.llama_model_n_layer_nextn((draftWeights ?? targetWeights).NativeHandle.DangerousGetHandle());
+                    if (detectedMtpHeads <= 0 && draftWeights != null)
+                        detectedMtpHeads = NativeApi.llama_model_n_layer_nextn(targetWeights.NativeHandle.DangerousGetHandle());
+
+                    if (detectedMtpHeads <= 0)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        Console.WriteLine("\n[Error] MTP mode was requested, but neither the target nor draft GGUF exposes NextN/MTP layers (llama_model_n_layer_nextn == 0).");
+                        Console.WriteLine("        Please select an MTP-enabled GGUF (e.g., Qwen3.5-4B-MTP-Q4_K_M.gguf or Gemma-4 + mtp-gemma-4),");
+                        Console.WriteLine("        or switch to Dual-Model speculation with a smaller same-family draft model.");
+                        Console.ResetColor();
+
+                        return;
+                    }
+
+                    Console.WriteLine($"[Info] Detected {detectedMtpHeads} NextN/MTP head(s).");
+                }
+                else if (draftWeights != null)
+                {
+                    // Early sanity check for Dual-Model tokenizer & vocabulary compatibility
+                    targetWeights.Metadata.TryGetValue("tokenizer.ggml.model", out var tgtTok);
+                    draftWeights.Metadata.TryGetValue("tokenizer.ggml.model", out var dftTok);
+                    targetWeights.Metadata.TryGetValue("tokenizer.ggml.pre", out var tgtPre);
+                    draftWeights.Metadata.TryGetValue("tokenizer.ggml.pre", out var dftPre);
+
+                    int tgtVocabSize = targetWeights.Vocab.Count;
+                    int dftVocabSize = draftWeights.Vocab.Count;
+
+                    bool mismatch =
+                        !string.Equals(tgtTok, dftTok, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(tgtPre, dftPre, StringComparison.OrdinalIgnoreCase) ||
+                        tgtVocabSize != dftVocabSize;
+
+                    if (mismatch)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Yellow;
+                        Console.WriteLine($"\n[Warning] Tokenizer/vocab mismatch detected!");
+                        Console.WriteLine($"          Target: model='{tgtTok}', pre='{tgtPre}', vocab={tgtVocabSize}");
+                        Console.WriteLine($"          Draft : model='{dftTok}', pre='{dftPre}', vocab={dftVocabSize}");
+                        Console.WriteLine("          Dual-Model speculation requires target and draft models from the same tokenizer family.");
+                        Console.ResetColor();
+                    }
+                }
+                #endregion
+
+
                 Console.WriteLine("[1/3] Warming up model & JIT compiler...");
                 var warmupExecutor = new StatelessExecutor(targetWeights, targetParams);
                 var warmupParams = new InferenceParams { MaxTokens = 10 };
@@ -175,8 +177,7 @@ namespace LLama.Examples.Examples
                 Console.WriteLine("      Warmup complete.\n");
 
                 Console.WriteLine($"[2/3] Running Speculative Decoding ({(useMtp ? "MTP" : "Draft-Simple")})...");
-                // Important: In MTP mode, the executor will internally re-use the target weights for the 
-                // draft context (draftWeights = null), but draftParams MUST be passed to trigger MTP context creation.
+                // In bundled MTP mode, draftWeights is null and target weights are reused; in split MTP mode, draftWeights holds the assistant weights.
                 var specExecutor = new StatelessExecutor(
                     weights: targetWeights,
                     @params: targetParams,
@@ -299,7 +300,11 @@ namespace LLama.Examples.Examples
 
         private static async Task<BenchmarkResult> MeasureInferenceAsync(string testName, StatelessExecutor executor, string prompt, int maxTokens)
         {
-            var inferenceParams = new InferenceParams { MaxTokens = maxTokens };
+            var inferenceParams = new InferenceParams
+            {
+                MaxTokens = maxTokens,
+                SamplingPipeline = new DefaultSamplingPipeline { Temperature = 0f },
+            };
             var outputBuilder = new StringBuilder();
             int tokenCount = 0;
             var stopwatch = Stopwatch.StartNew();

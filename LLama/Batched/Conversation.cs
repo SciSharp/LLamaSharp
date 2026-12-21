@@ -321,7 +321,7 @@ public sealed class Conversation
 
 #endif
     }
-    
+
     /// <summary>
     /// Add tokens to this conversation
     /// </summary>
@@ -331,6 +331,11 @@ public sealed class Conversation
     /// <exception cref="ObjectDisposedException"></exception>
     /// <exception cref="AlreadyPromptedConversationException"></exception>
     public void Prompt(ReadOnlySpan<LLamaToken> tokens, bool allLogits = false)
+    {
+        PromptInternal(tokens, allLogits, isGenerationToken: false);
+    }
+
+    private void PromptInternal(ReadOnlySpan<LLamaToken> tokens, bool allLogits, bool isGenerationToken)
     {
         AssertCanBePrompted();
 
@@ -350,13 +355,13 @@ public sealed class Conversation
         {
             if (_batchSampleIndices.Length < tokens.Length)
                 _batchSampleIndices = new int[tokens.Length];
-            
+
             _batchSampleCount = tokens.Length;
-            
+
             // We need to add all tokens to a single batch, so they can all be sampled at once.
             // Request a batch with sufficient space.
             (var batch, _requiredEpoch) = Executor.GetTokenBatch(tokens.Length);
-            
+
             // Add everything to that batch
             for (var i = 0; i < tokens.Length; i++)
                 _batchSampleIndices[i] = batch.Add(tokens[i], _end++, ConversationId, true);
@@ -364,25 +369,20 @@ public sealed class Conversation
         else
         {
             _batchSampleCount = 1;
-            
+
             while (tokens.Length > 0)
             {
                 // Get a batch with capacity for at least 1 token
-                (var batch, _requiredEpoch) = Executor.GetTokenBatch();
-                
+                (var batch, _requiredEpoch) = Executor.GetTokenBatch(1, isGenerationToken);
+
                 // Add as many tokens as possible
-                var count = Math.Min(tokens.Length, checked((int)Executor.Context.BatchSize) - batch.TokenCount);
+                var count = Math.Min(tokens.Length, Executor.MaxTokenBatchSize - batch.TokenCount);
                 for (var i = 0; i < count; i++)
                     _batchSampleIndices[0] = batch.Add(tokens[i], _end++, ConversationId, i == tokens.Length - 1);
-                
-                // Slice the array to remove tokens we've already added to a batch
+
                 tokens = tokens.Slice(count);
             }
         }
-
-        // Unset the forked flag. Since this conversation has just been prompted it's no longer
-        // sharing anything with any other conversations.
-        _forked = false;
     }
 
     private void PromptMultimodal(string text, bool addBos, ReadOnlySpan<SafeMtmdEmbed> embeds)
@@ -453,11 +453,10 @@ public sealed class Conversation
     public void Prompt(LLamaToken token)
     {
         AssertCanBePrompted();
-        
-        Span<LLamaToken> span = [ token ];
-        Prompt(span);
+
+        Span<LLamaToken> span = [token];
+        PromptInternal(span, allLogits: false, isGenerationToken: _end.Value > 0);
     }
-    
 
     /// <summary>
     /// Prompt this conversation with embeddings
@@ -737,11 +736,15 @@ public sealed class Conversation
         Load(priv.ConversationState);
     }
 
-
     private void Load(SerializableConversationState state)
     {
         if (state.Version != 1)
             throw new InvalidOperationException("Failed to deserialize - mismatched version number");
+
+        _speculativeTokens.Clear();
+        _speculativeTokensToIgnore = 0;
+        Executor.DraftContext?.NativeHandle.MemorySequenceRemove(ConversationId, -1, -1);
+        Executor.NotifySequenceRemoved(ConversationId);
 
         // Load extra conversation state
         _end = state.TokenCount;

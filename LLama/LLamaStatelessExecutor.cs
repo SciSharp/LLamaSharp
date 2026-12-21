@@ -74,14 +74,14 @@ namespace LLama
         /// <summary>
         /// Creates a new stateless executor for inference. Supports Standard, Dual-Model Speculative, and MTP (Multi-Token Prediction) modes.
         /// <para><b>Dual-Model Speculation:</b> If using two different models, the target and draft models must share the exact same tokenizer architecture and vocabulary size (e.g., Llama 3.1 8B + 1B). A mismatch will cause cache desynchronization crashes.</para>
-        /// <para><b>Performance Note:</b> For speculative decoding to yield a speedup, both models (or the full MTP model) must fit entirely within GPU VRAM, and the target model should be large enough (e.g., 8B+) to be memory-bandwidth bound.</para>
+        /// <para><b>Sampling Behavior:</b> When speculative decoding is enabled (<paramref name="draftTokens"/> &gt; 0), verification currently enforces greedy sampling (<c>temperature = 0</c>) for speculatively verified tokens; custom sampler settings (temperature, top-p, repetition penalties, grammars) are not applied past the first token.</para>
         /// </summary>
         /// <param name="weights">The weights of the primary target model.</param>
         /// <param name="params">The context parameters for the primary target model.</param>
-        /// <param name="draftWeights">The weights of the draft model. <br/><b>Important:</b> In MTP mode, this parameter is ignored and the executor internally re-uses the target weights for the draft context. Therefore, it may be <c>null</c> for MTP.</param>
-        /// <param name="draftParams">The context parameters for the draft model. In MTP mode, ensure the <c>ContextType</c> property is explicitly set to <c>LLamaContextType.Mtp</c>.</param>
-        /// <param name="draftTokens">The budget of draft tokens to propose per burst. Keep this modest (e.g., 2-4 for Dual-Model) or match the exact number of projection heads for MTP models to prevent wasted compute.</param>
-        /// <param name="useMtp">Set to <c>true</c> to enable Multi-Token Prediction (Self-Speculation) for supported models (e.g., DeepSeek-R1, Qwen3.5-MTP). Requires <c>LoadMtp = true</c> in the target model parameters.</param>
+        /// <param name="draftWeights">The weights of the draft model. In MTP mode, leave <c>null</c> for bundled MTP models (e.g., DeepSeek, Qwen) to reuse <paramref name="weights"/>, or supply separate assistant weights for split-weight MTP architectures (e.g., Gemma 4).</param>
+        /// <param name="draftParams">The context parameters for the draft model. In MTP mode, <see cref="IContextParams.ContextType"/> and <see cref="IContextParams.CtxOther"/> are configured automatically when using <see cref="ModelParams"/>; custom <see cref="IContextParams"/> implementations must set <see cref="IContextParams.ContextType"/> to <see cref="LLamaContextType.Mtp"/>.</param>
+        /// <param name="draftTokens">The budget of draft tokens to propose per burst. Keep this modest (e.g., 2-4 for Dual-Model) or match the available NextN heads for MTP models. Set to 0 to disable speculation.</param>
+        /// <param name="useMtp">Set to <c>true</c> to enable Multi-Token Prediction (Self-Speculation) for supported models (e.g., DeepSeek-R1, Qwen3.5/Qwen4-MTP). Requires <c>LoadMTP = true</c> in the target model parameters.</param>
         /// <param name="logger">An optional logger instance.</param>
         public StatelessExecutor(
             LLamaWeights weights,
@@ -106,6 +106,11 @@ namespace LLama
             Context.Dispose();
         }
 
+        private static bool IsRecurrentOrHybrid(LLamaWeights weights)
+        {
+            return weights.NativeHandle.IsRecurrent
+                || NativeApi.llama_model_is_hybrid(weights.NativeHandle.DangerousGetHandle());
+        }
 
         /// <inheritdoc />
         public async IAsyncEnumerable<string> InferAsync(string prompt, IInferenceParams? inferenceParams = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -114,38 +119,80 @@ namespace LLama
             if (!Context.NativeHandle.IsClosed)
                 Context.Dispose();
 
-            // Create an inference context which will be disposed when this method exits
-            using var context = _weights.CreateContext(_params, _logger);
-            Context = context;
-
-            #region speculative
-            IContextParams? effectiveDraftParams = _draftParams;
-            if (_draftTokens > 0 && _useMtp && effectiveDraftParams != null)
+            #region speculative target params
+            IContextParams effectiveTargetParams = _params;
+            if (_draftTokens > 0 && IsRecurrentOrHybrid(_weights) && effectiveTargetParams.RecurrentRollbackSnapshots == 0)
             {
-                // Pair the MTP draft context with the target context's hidden states without mutating caller-owned ModelParams.
-                IntPtr targetHandle = Context.NativeHandle.DangerousGetHandle();
-                if (effectiveDraftParams is ModelParams mp)
+                uint recommendedSnapshots = checked((uint)(_draftTokens + 2));
+                if (effectiveTargetParams is ModelParams targetMp)
                 {
-                    effectiveDraftParams = mp with
+                    effectiveTargetParams = targetMp with
                     {
-                        ContextType = LLamaContextType.Mtp,
-                        CtxOther = targetHandle,
+                        RecurrentRollbackSnapshots = recommendedSnapshots,
                     };
                 }
                 else
                 {
-                    if (effectiveDraftParams.ContextType != LLamaContextType.Mtp)
-                    {
-                        throw new ArgumentException(
-                            "In MTP mode, custom IContextParams implementations must set ContextType = LLamaContextType.Mtp.");
-                    }
-
-                    effectiveDraftParams.CtxOther = targetHandle;
+                    _logger?.LogWarning(
+                        "Target model is recurrent/hybrid with RecurrentRollbackSnapshots = 0; set RecurrentRollbackSnapshots >= {Recommended} to avoid slow snapshot/replay rollbacks during speculative decoding.",
+                        recommendedSnapshots);
                 }
             }
+            #endregion
 
+            // Create an inference context which will be disposed when this method exits
+            using var context = _weights.CreateContext(effectiveTargetParams, _logger);
+            Context = context;
+
+            #region speculative
             // Allow separate draft models to be used alongside MTP routing for models like Gemma 4
             LLamaWeights activeDraftWeights = _draftWeights ?? _weights;
+            IContextParams? effectiveDraftParams = _draftParams;
+
+            if (_draftTokens > 0 && effectiveDraftParams != null)
+            {
+                if (_useMtp)
+                {
+                    // Pair the MTP draft context with the target context's hidden states without mutating caller-owned ModelParams.
+                    IntPtr targetHandle = Context.NativeHandle.DangerousGetHandle();
+                    if (effectiveDraftParams is ModelParams mp)
+                    {
+                        effectiveDraftParams = mp with
+                        {
+                            ContextType = LLamaContextType.Mtp,
+                            CtxOther = targetHandle,
+                            RecurrentRollbackSnapshots = 0,
+                        };
+                    }
+                    else
+                    {
+                        if (effectiveDraftParams.ContextType != LLamaContextType.Mtp)
+                        {
+                            throw new ArgumentException(
+                                "In MTP mode, custom IContextParams implementations must set ContextType = LLamaContextType.Mtp.");
+                        }
+
+                        effectiveDraftParams.CtxOther = targetHandle;
+                    }
+                }
+                else if (IsRecurrentOrHybrid(activeDraftWeights) && effectiveDraftParams.RecurrentRollbackSnapshots == 0)
+                {
+                    uint recommendedSnapshots = checked((uint)(_draftTokens + 2));
+                    if (effectiveDraftParams is ModelParams draftMp)
+                    {
+                        effectiveDraftParams = draftMp with
+                        {
+                            RecurrentRollbackSnapshots = recommendedSnapshots,
+                        };
+                    }
+                    else
+                    {
+                        _logger?.LogWarning(
+                            "Draft model is recurrent/hybrid with RecurrentRollbackSnapshots = 0; set RecurrentRollbackSnapshots >= {Recommended} to avoid slow snapshot/replay rollbacks during speculative decoding.",
+                            recommendedSnapshots);
+                    }
+                }
+            }
 
             using var draftContext = (_draftTokens > 0)
                 ? activeDraftWeights.CreateContext(effectiveDraftParams!, _logger)
@@ -179,7 +226,7 @@ namespace LLama
                 template.Add("user", prompt);
                 prompt = PromptTemplateTransformer.ToModelPrompt(template);
             }
-            
+
             // Tokenize the prompt
             var tokens = Context.Tokenize(prompt, special: true).ToList();
 
@@ -191,23 +238,45 @@ namespace LLama
 
             // Evaluate the prompt, in chunks smaller than the max batch size
             var n_past = 0;
-            var (r, _, past) = await Context.DecodeAsync(tokens, LLamaSeqId.Zero, _batch, n_past);
-            n_past = past;
 
-            if (r != DecodeResult.Ok)
-                throw new LLamaDecodeError(r);
-
-            // Sync the Draft Model's KV cache (Dual-Model) or capture initial NextN hidden state & warm KV (MTP)
-            if (specDecoder != null)
+            if (specDecoder != null && _useMtp)
             {
-                if (_useMtp)
+                int chunkSize = checked((int)Math.Min(Context.BatchSize, draftContext!.BatchSize));
+                for (int offset = 0; offset < tokens.Count; offset += chunkSize)
                 {
+                    int count = Math.Min(chunkSize, tokens.Count - offset);
+                    bool isLastChunk = (offset + count) >= tokens.Count;
+
+                    _batch.Clear();
+                    for (int i = 0; i < count; i++)
+                    {
+                        bool needLogits = isLastChunk && (i == count - 1);
+                        _batch.Add(tokens[offset + i], n_past + i, LLamaSeqId.Zero, needLogits);
+                    }
+
+                    var chunkResult = await Context.DecodeAsync(_batch, cancellationToken);
+                    if (chunkResult != DecodeResult.Ok)
+                        throw new LLamaDecodeError(chunkResult);
+
+                    n_past += count;
                     specDecoder.ProcessPrompt(_batch);
                 }
-                else if (draftContext != null)
+            }
+            else
+            {
+                var (r, _, past) = await Context.DecodeAsync(tokens, LLamaSeqId.Zero, _batch, n_past);
+                n_past = past;
+
+                if (r != DecodeResult.Ok)
+                    throw new LLamaDecodeError(r);
+
+                // Sync the Draft Model's KV cache (Dual-Model)
+                if (specDecoder != null && draftContext != null)
                 {
                     var draftBatch = new LLamaBatch();
-                    await draftContext.DecodeAsync(tokens, LLamaSeqId.Zero, draftBatch, 0);
+                    var (dr, _, _) = await draftContext.DecodeAsync(tokens, LLamaSeqId.Zero, draftBatch, 0);
+                    if (dr != DecodeResult.Ok)
+                        throw new LLamaDecodeError(dr);
                 }
             }
 
@@ -218,19 +287,31 @@ namespace LLama
             int generatedCount = 0;
             if (specDecoder != null)
             {
+                TotalDraftTokensProposed = 0;
+                TotalDraftTokensAccepted = 0;
+
+                if (maxTokens == 0 || cancellationToken.IsCancellationRequested)
+                    yield break;
+
+                _logger?.LogInformation(
+                    "Speculative decoding enforces greedy verification (temperature = 0); custom sampling pipeline parameters are not applied to speculatively verified tokens.");
+
                 // Kickstart the sequence by manually sampling the first token from the prompt's logits
                 var id = inferenceParams.SamplingPipeline.Sample(Context.NativeHandle, _batch.TokenCount - 1);
+                if (id.IsEndOfGeneration(_weights.Vocab))
+                    yield break;
+
                 decoder.Add(id);
                 var decodedStr = decoder.Read();
                 yield return decodedStr;
                 generatedCount++;
                 all_tokens.Add(id);
 
+                if (generatedCount >= maxTokens || antiprocessor.Add(decodedStr))
+                    yield break;
+
                 _batch.Clear();
                 _batch.Add(id, n_past++, LLamaSeqId.Zero, true);
-
-                TotalDraftTokensProposed = 0;
-                TotalDraftTokensAccepted = 0;
 
                 while (generatedCount < maxTokens && !cancellationToken.IsCancellationRequested)
                 {
@@ -312,7 +393,7 @@ namespace LLama
                         generatedCount++;
                         all_tokens.Add(nextId);
 
-                        if (antiprocessor.Add(dec)) break;
+                        if (generatedCount >= maxTokens || antiprocessor.Add(dec)) break;
 
                         _batch.Add(nextId, n_past++, LLamaSeqId.Zero, true);
                     }

@@ -62,6 +62,25 @@ namespace LLama.Native
         public static extern int llama_model_n_layer_nextn(IntPtr model);
 
         /// <summary>
+        /// Gets the width (number of floats per row) of the NextN hidden-state embeddings expected by the model's MTP head.
+        /// <para>On hyper-connection architectures (e.g., Qwen4, DeepSeek-V4), this differs from <c>llama_model_n_embd_out</c>.</para>
+        /// <para>Introduced in upstream llama.cpp PR #34462; callers running against older native binaries must catch <see cref="EntryPointNotFoundException"/> and fall back to <c>llama_model_n_embd_out</c>.</para>
+        /// </summary>
+        /// <param name="model">Pointer to a native <c>llama_model</c>.</param>
+        /// <returns>The NextN hidden-state row width in floats.</returns>
+        [DllImport(libraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int llama_model_n_embd_nextn(IntPtr model);
+
+        /// <summary>
+        /// Queries whether the loaded model uses a hybrid architecture (mixing attention and recurrent layers, e.g., Gated DeltaNet).
+        /// </summary>
+        /// <param name="model">Pointer to a native <c>llama_model</c>.</param>
+        /// <returns><c>true</c> if the model is a hybrid architecture; otherwise <c>false</c>.</returns>
+        [DllImport(libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool llama_model_is_hybrid(IntPtr model);
+
+        /// <summary>
         /// Gets the DFlash2 selector top-k candidate count per block position (0 if the model has no selector head).
         /// </summary>
         /// <param name="model">Pointer to a native <c>llama_model</c>.</param>
