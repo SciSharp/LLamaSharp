@@ -148,7 +148,7 @@ public static class LLamaExecutorExtensions
             var raw = options?.RawRepresentationFactory?.Invoke(this) as InferenceParams;
             var ip = raw ?? new();
 
-            ip.AntiPrompts = [.. s_antiPrompts, .. ip.AntiPrompts];
+            ip.AntiPrompts = [.. s_antiPrompts, .. ip.AntiPrompts, .. options?.StopSequences ?? []];
             ip.MaxTokens = options?.MaxOutputTokens ?? (raw is null ? 256 : ip.MaxTokens); // arbitrary upper limit when no InferenceParams are given
 
             // A sampling pipeline other than DefaultSamplingPipeline is kept as given: the chat options cannot be applied to it.

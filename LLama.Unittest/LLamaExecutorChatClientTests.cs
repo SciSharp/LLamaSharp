@@ -112,6 +112,56 @@ public sealed class LLamaExecutorChatClientTests
         Assert.Equal(256, executor.InferenceParams!.MaxTokens);
     }
 
+    [Fact]
+    public async Task StopSequencesAreForwardedAsAntiPrompts()
+    {
+        var executor = new CapturingExecutor();
+
+        await executor.AsChatClient().GetResponseAsync(
+            "hello",
+            new ChatOptions { StopSequences = ["###"] },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        Assert.Contains("###", executor.InferenceParams!.AntiPrompts);
+        Assert.Contains("User:", executor.InferenceParams!.AntiPrompts);
+    }
+
+    [Fact]
+    public async Task StopSequencesAreAddedToRawRepresentationAntiPrompts()
+    {
+        var executor = new CapturingExecutor();
+
+        await executor.AsChatClient().GetResponseAsync(
+            "hello",
+            new ChatOptions
+            {
+                StopSequences = ["###"],
+                RawRepresentationFactory = _ => new InferenceParams { AntiPrompts = ["END"] },
+            },
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+
+        Assert.Contains("###", executor.InferenceParams!.AntiPrompts);
+        Assert.Contains("END", executor.InferenceParams!.AntiPrompts);
+    }
+
+    [Fact]
+    public async Task StopSequencesAreForwardedWhenStreaming()
+    {
+        var executor = new CapturingExecutor();
+
+        await foreach (var _ in executor.AsChatClient().GetStreamingResponseAsync(
+            "hello",
+            new ChatOptions { StopSequences = ["###"] },
+            cancellationToken: TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Contains("###", executor.InferenceParams!.AntiPrompts);
+        Assert.Contains("User:", executor.InferenceParams!.AntiPrompts);
+    }
+
     /// <summary>
     /// Records the inference parameters it is given, without a model.
     /// </summary>
