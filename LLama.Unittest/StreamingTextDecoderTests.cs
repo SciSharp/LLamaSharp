@@ -49,4 +49,22 @@ public class StreamingTextDecoderTests
 
         Assert.Equal(text, decoder.Read().Trim());
     }
+
+    [Theory]
+    [InlineData("<|eot_id|>")]
+    [InlineData("<|start_header_id|>")] // Longer than the initial 16 byte buffer
+    public void DecodesSpecialTokens(string text)
+    {
+        // The special tokens in this model are longer than those in the model shared by the other tests
+        using var model = LLamaWeights.LoadFromFile(new ModelParams(Constants.GenerativeModelPath) { VocabOnly = true });
+        var token = Assert.Single(model.NativeHandle.Tokenize(text, false, true, Encoding.UTF8));
+
+        var decoder = new StreamingTokenDecoder(Encoding.UTF8, model) { DecodeSpecialTokens = true };
+        decoder.Add(token);
+        Assert.Equal(text, decoder.Read());
+
+        decoder.DecodeSpecialTokens = false;
+        decoder.Add(token);
+        Assert.Equal("", decoder.Read());
+    }
 }
