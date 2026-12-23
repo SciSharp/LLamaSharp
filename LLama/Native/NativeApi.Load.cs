@@ -26,6 +26,7 @@ namespace LLama.Native
             }
             catch (DllNotFoundException)
             {
+#if NET5_0_OR_GREATER
                 throw new RuntimeError("The native library cannot be correctly loaded. It could be one of the following reasons: \n" +
                     "1. No LLamaSharp backend was installed. Please search LLamaSharp.Backend and install one of them. \n" +
                     "2. You are using a device with only CPU but installed cuda backend. Please install cpu backend instead. \n" +
@@ -33,6 +34,17 @@ namespace LLama.Native
                     "to check if all the dependency of the native library is satisfied. Generally you could find the libraries under your output folder.\n" +
                     "4. Try to compile llama.cpp yourself to generate a libllama library, then use `LLama.Native.NativeLibraryConfig.WithLibrary` " +
                     "to specify it at the very beginning of your code. For more information about compilation, please refer to LLamaSharp repo on github.\n");
+#else
+                throw new RuntimeError("The native library cannot be correctly loaded. This app is using the netstandard2.0 build of LLamaSharp, " +
+                    "which does not find and load the libraries of the installed backend automatically. .NET 8 and .NET 9 apps use this build too. \n" +
+                    "1. If your app can target net10.0 or later, do that. That build of LLamaSharp loads the backend automatically. \n" +
+                    "2. Otherwise, make sure a LLamaSharp.Backend package is installed, then copy all the native libraries from one of its folders " +
+                    "(for example `runtimes/linux-x64/native/avx2` in your output folder) to a folder where the runtime looks for native libraries, " +
+                    "usually the one that contains LLamaSharp.dll. Choose the folder that matches your OS, CPU and backend. " +
+                    "The CUDA and Vulkan folders do not contain the ggml-cpu library, so for them also copy that library from a CPU folder, such as `avx2`. \n" +
+                    "3. If the libraries are already there, one of their dependencies may be missing. Please use `ldd` on linux, `dumpbin` on windows " +
+                    "or `otool` on macOS to check them.\n");
+#endif
             }
 
             // Now that the "loaded" flag is set configure logging in llama.cpp
