@@ -124,7 +124,7 @@ namespace LLama
                     bytes = ArrayPool<byte>.Shared.Rent((int)(l * 2));
 
                     // Get bytes, this time it can't fail
-                    l = model.TokenToSpan(token, bytes);
+                    l = model.TokenToSpan(token, bytes, 0, special);
                 }
 
                 Debug.Assert(l <= bytes.Length);
