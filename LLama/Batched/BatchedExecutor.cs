@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using LLama.Abstractions;
+using LLama.Common;
+using LLama.Exceptions;
 using LLama.Native;
 
 namespace LLama.Batched;
@@ -19,6 +21,18 @@ public sealed class BatchedExecutor
     /// This pool ensures that IDs are reused and never exceed the native backend's SeqMax allocation.
     /// </summary>
     private readonly HashSet<int> _activeSequenceIds = new();
+
+    #region speculative
+    private readonly Dictionary<LLamaSeqId, Conversation> _activeConversations = new();
+
+    internal void RegisterConversation(Conversation conv)
+    {
+        lock (_activeSequenceIds)
+        {
+            _activeConversations[conv.ConversationId] = conv;
+        }
+    }
+    #endregion
 
     /// <summary>
     /// Allocates the lowest available Sequence ID for a new conversation.
@@ -58,6 +72,9 @@ public sealed class BatchedExecutor
         {
             // Remove the ID from the active set, making it available for the next GetNextSequenceId() call
             _activeSequenceIds.Remove((int)id);
+
+            // speculative
+            _activeConversations.Remove(id);
         }
     }
 
@@ -68,7 +85,7 @@ public sealed class BatchedExecutor
     private bool _batchedTokenCountDirty = true;
     // Skip compacting the queue until this many processed batches accumulate at the front.
     private const int CleanupThreshold = 16;
-    
+
     /// <summary>
     /// Set to 1 using interlocked exchange while inference is running
     /// </summary>
@@ -94,6 +111,13 @@ public sealed class BatchedExecutor
     /// The optional <see cref="MtmdWeights"/> this executor is using
     /// </summary>
     public MtmdWeights? ClipModel { get; }
+
+    /// <summary>
+    /// Effective maximum token batch size across target and draft contexts.
+    /// </summary>
+    internal int MaxTokenBatchSize => DraftContext != null
+        ? checked((int)Math.Min(Context.BatchSize, DraftContext.BatchSize))
+        : checked((int)Context.BatchSize);
 
     /// <summary>
     /// Get the number of tokens in the batch, waiting for <see cref="Infer"/> to be called
@@ -125,18 +149,107 @@ public sealed class BatchedExecutor
     /// </summary>
     public bool IsDisposed { get; private set; }
 
+    // speculative
     /// <summary>
-    /// Create a new batched executor
+    /// The secondary context used to generate proposed tokens during speculative decoding.
+    /// <para>In Dual-Model speculation, this context executes the smaller draft model. In Multi-Token Prediction (MTP) mode, it executes the MTP projection heads using the primary target model's weights (or split assistant weights).</para>
     /// </summary>
-    /// <param name="model">The model to use</param>
-    /// <param name="contextParams">Parameters to create a new context</param>
-    /// <param name="clipModel">Clip model to use for multimodal capabilities</param>
-    public BatchedExecutor(LLamaWeights model, IContextParams contextParams, MtmdWeights? clipModel = null)
+    public LLamaContext? DraftContext { get; }
+
+    /// <summary>
+    /// The managed speculative decoder orchestrating draft proposals, target verification, and sequence rollbacks.
+    /// </summary>
+    private readonly LLama.Speculative.SpeculativeDecoder? _specDecoder;
+    private readonly bool _useMtp;
+
+    internal void NotifySequenceRemoved(LLamaSeqId seqId) => _specDecoder?.RemoveSequence(seqId);
+
+    internal void NotifySequenceForked(LLamaSeqId srcSeqId, LLamaSeqId dstSeqId) => _specDecoder?.ForkSequence(srcSeqId, dstSeqId);
+
+    private static bool IsRecurrentOrHybrid(LLamaWeights weights)
+    {
+        return weights.NativeHandle.IsRecurrent
+            || NativeApi.llama_model_is_hybrid(weights.NativeHandle.DangerousGetHandle());
+    }
+
+    /// <summary>
+    /// Creates a new batched executor capable of processing multiple concurrent conversation streams, with optional multimodal (CLIP) and speculative decoding acceleration.
+    /// <para><b>Dual-Model Speculation:</b> If using two different models, the target and draft models must share the exact same tokenizer architecture and vocabulary size. A mismatch will cause immediate cache desynchronization crashes.</para>
+    /// <para><b>Sampling Behavior:</b> When speculative decoding is enabled (<paramref name="draftTokens"/> &gt; 0), verification currently enforces greedy sampling (<c>temperature = 0</c>) for speculatively verified tokens.</para>
+    /// </summary>
+    /// <param name="model">The weights of the primary target model.</param>
+    /// <param name="contextParams">The context parameters used to initialize the primary target context.</param>
+    /// <param name="clipModel">The optional CLIP model weights to enable multimodal (image-to-text) capabilities.</param>
+    /// <param name="draftModel">The weights of the draft model. In MTP mode, leave <c>null</c> for bundled MTP models to reuse <paramref name="model"/>, or supply separate assistant weights for split-weight MTP architectures (e.g., Gemma 4).</param>
+    /// <param name="draftParams">The context parameters for the draft model. In MTP mode, <see cref="IContextParams.ContextType"/> and <see cref="IContextParams.CtxOther"/> are configured automatically when using <see cref="ModelParams"/>.</param>
+    /// <param name="draftTokens">The budget of draft tokens to propose per burst. Keep this modest (e.g., 2-4 for Dual-Model) or match the available NextN heads for MTP models. Set to 0 to disable speculation.</param>
+    /// <param name="useMtp">Set to <c>true</c> to enable Multi-Token Prediction (Self-Speculation) for supported architectures (e.g., DeepSeek-R1, Qwen3.5/Qwen4-MTP). Requires <c>LoadMTP = true</c> in the target model parameters.</param>
+    public BatchedExecutor(
+        LLamaWeights model,
+        IContextParams contextParams,
+        MtmdWeights? clipModel = null,
+        LLamaWeights? draftModel = null,
+        IContextParams? draftParams = null,
+        int draftTokens = 0,
+        bool useMtp = false)
     {
         Model = model;
-        Context = model.CreateContext(contextParams);
+
+        IContextParams effectiveTargetParams = contextParams;
+        if (draftTokens > 0 && IsRecurrentOrHybrid(model) && effectiveTargetParams.RecurrentRollbackSnapshots == 0 && effectiveTargetParams is ModelParams targetMp)
+        {
+            effectiveTargetParams = targetMp with
+            {
+                RecurrentRollbackSnapshots = checked((uint)(draftTokens + 2)),
+            };
+        }
+
+        Context = model.CreateContext(effectiveTargetParams);
         ClipModel = clipModel;
         Epoch = 1;
+        _useMtp = useMtp;
+
+        if (draftTokens > 0)
+        {
+            LLamaWeights activeDraftWeights = draftModel ?? model;
+            IContextParams activeDraftParams = draftParams ?? contextParams;
+
+            if (useMtp)
+            {
+                // Upstream llama.cpp v1.0 requires a dedicated LLAMA_CONTEXT_TYPE_MTP draft context paired via ctx_other.
+                IntPtr targetHandle = Context.NativeHandle.DangerousGetHandle();
+                if (activeDraftParams is ModelParams mp)
+                {
+                    activeDraftParams = mp with
+                    {
+                        ContextType = LLamaContextType.Mtp,
+                        CtxOther = targetHandle,
+                        RecurrentRollbackSnapshots = 0,
+                    };
+                }
+                else
+                {
+                    if (activeDraftParams.ContextType != LLamaContextType.Mtp)
+                    {
+                        throw new ArgumentException(
+                            "In MTP mode, custom IContextParams implementations must set ContextType = LLamaContextType.Mtp.",
+                            nameof(draftParams));
+                    }
+
+                    activeDraftParams.CtxOther = targetHandle;
+                }
+            }
+            else if (IsRecurrentOrHybrid(activeDraftWeights) && activeDraftParams.RecurrentRollbackSnapshots == 0 && activeDraftParams is ModelParams draftMp)
+            {
+                activeDraftParams = draftMp with
+                {
+                    RecurrentRollbackSnapshots = checked((uint)(draftTokens + 2)),
+                };
+            }
+
+            DraftContext = activeDraftWeights.CreateContext(activeDraftParams);
+            _specDecoder = new LLama.Speculative.SpeculativeDecoder(Context.NativeHandle, DraftContext.NativeHandle, draftTokens, useMtp);
+        }
     }
 
     /// <summary>
@@ -148,7 +261,10 @@ public sealed class BatchedExecutor
         if (IsDisposed)
             throw new ObjectDisposedException(nameof(BatchedExecutor));
 
-        return new Conversation(this, GetNextSequenceId());
+        // speculative
+        var conv = new Conversation(this, GetNextSequenceId());
+        RegisterConversation(conv);
+        return conv;
     }
 
     /// <summary>
@@ -210,7 +326,7 @@ public sealed class BatchedExecutor
     {
         if (IsDisposed)
             throw new ObjectDisposedException(nameof(BatchedExecutor));
-        
+
         // If there's no work to do then we successfully completed all available work! immediately exit.
         var next = GetNextBatch();
         if (next == null)
@@ -229,8 +345,65 @@ public sealed class BatchedExecutor
             if ((Epoch & 1) == 1)
                 Epoch++;
 
-            // Run the actual inference. This is the slow bit!
-            var status = await next.DecodeAsync(Context, cancellation);
+            DecodeResult status;
+
+            // speculative
+            // Use speculative decoding for generation batches (1 token per active sequence)
+            if (_specDecoder != null && next is TokenBatch tb && tb.IsGenerationBatch)
+            {
+                if (cancellation.IsCancellationRequested)
+                {
+                    RequeueFront(next);
+                    cancellation.ThrowIfCancellationRequested();
+                }
+
+                try
+                {
+                    var results = await Task.Run(() => _specDecoder.Decode(tb.Batch), cancellation);
+                    status = DecodeResult.Ok;
+
+                    foreach (var result in results)
+                    {
+                        if (result.Count > 0)
+                        {
+                            lock (_activeSequenceIds)
+                            {
+                                if (_activeConversations.TryGetValue(result.SequenceId, out var conv))
+                                    conv.EnqueueSpeculativeTokens(result.Tokens, result.Count);
+                            }
+                        }
+                    }
+                }
+                catch (LLamaDecodeError ex)
+                {
+                    status = ex.ReturnCode;
+                }
+            }
+            else
+            {
+                // STANDARD EXECUTION (Prefill Phase / Prompts)
+                status = await next.DecodeAsync(Context, cancellation);
+
+                // Keep draft/MTP context synchronized with prompt prefill
+                if (status == DecodeResult.Ok && _specDecoder != null && next is TokenBatch tbPrompt)
+                {
+                    if (_useMtp)
+                    {
+                        try
+                        {
+                            await Task.Run(() => _specDecoder.ProcessPrompt(tbPrompt.Batch), cancellation);
+                        }
+                        catch (LLamaDecodeError ex)
+                        {
+                            status = ex.ReturnCode;
+                        }
+                    }
+                    else if (DraftContext != null)
+                    {
+                        status = await DraftContext.DecodeAsync(tbPrompt.Batch, cancellation);
+                    }
+                }
+            }
 
             // If there was an error then early exit without incrementing the epoch. This allows infer to be called
             // again after the issue has been fixed (e.g. some KV cache space has been freed) to retry this operation.
@@ -239,11 +412,11 @@ public sealed class BatchedExecutor
                 RequeueFront(next);
                 return status;
             }
-            
+
             // Everything was ok, advance the epoch
             Epoch++;
             CleanupQueue();
-            
+
             return status;
         }
         finally
@@ -253,7 +426,7 @@ public sealed class BatchedExecutor
             var old = Interlocked.CompareExchange(ref _inferenceLock, 0, key);
             Debug.Assert(old == key);
         }
-        
+
         IBatch? GetNextBatch()
         {
             if (_batchQueueHead >= _batchQueue.Count)
@@ -304,45 +477,53 @@ public sealed class BatchedExecutor
             return;
         IsDisposed = true;
 
+        // speculative
+        _specDecoder?.Dispose();
+        DraftContext?.Dispose();
+
         Context.Dispose();
     }
-    
+
     /// <summary>
     /// Get a reference to a batch that tokens can be added to.
     /// </summary>
     /// <param name="minCapacity"></param>
+    /// <param name="isGenerationBatch">When speculative decoding is active, keeps single-token generation steps separate from prompt prefill batches.</param>
     /// <returns></returns>
     /// <exception cref="ArgumentOutOfRangeException"></exception>
-    internal (LLamaBatch batch, ulong epoch) GetTokenBatch(int minCapacity = 1)
+    internal (LLamaBatch batch, ulong epoch) GetTokenBatch(int minCapacity = 1, bool isGenerationBatch = false)
     {
-        if (minCapacity > Context.BatchSize)
-            throw new ArgumentOutOfRangeException(nameof(minCapacity), $"Request batch capacity must be less than or equal to BatchSize ({Context.BatchSize})");
+        var maxBatchSize = MaxTokenBatchSize;
+        if (minCapacity > maxBatchSize)
+            throw new ArgumentOutOfRangeException(nameof(minCapacity), $"Request batch capacity must be less than or equal to BatchSize ({maxBatchSize})");
+
+        bool effectiveIsGeneration = _specDecoder != null && isGenerationBatch;
 
         // Find a batch with space for at least minCapacity tokens
         for (var i = _batchQueueHead; i < _batchQueue.Count; i++)
         {
             var item = _batchQueue[i];
-            if (item is not TokenBatch { Batch: var batch })
+            if (item is not TokenBatch { Batch: var batch, IsGenerationBatch: var isGen } || isGen != effectiveIsGeneration)
                 continue;
 
-            var capacity = Context.BatchSize - batch.TokenCount;
+            var capacity = maxBatchSize - batch.TokenCount;
             if (capacity < minCapacity)
                 continue;
 
-            if (batch.TokenCount < Context.BatchSize)
+            if (batch.TokenCount < maxBatchSize)
             {
                 _batchedTokenCountDirty = true;
                 return (batch, Epoch + (uint)(i - _batchQueueHead + 1) * 2);
             }
         }
-        
+
         // Add a new batch to the end of the queue
         var end = new LLamaBatch();
-        _batchQueue.Add(new TokenBatch(end));
+        _batchQueue.Add(new TokenBatch(end, effectiveIsGeneration));
         _batchedTokenCountDirty = true;
         return (end, Epoch + (uint)(_batchQueue.Count - _batchQueueHead) * 2);
     }
-    
+
     /// <summary>
     /// Get a reference to a batch that embeddings can be added to.
     /// </summary>
@@ -353,25 +534,25 @@ public sealed class BatchedExecutor
     {
         if (minCapacity > Context.BatchSize)
             throw new ArgumentOutOfRangeException(nameof(minCapacity), $"Request batch capacity must be less than or equal to BatchSize ({Context.BatchSize})");
-        
+
         // Find a batch with space for at least minCapacity embeddings
         for (var i = _batchQueueHead; i < _batchQueue.Count; i++)
         {
             var item = _batchQueue[i];
             if (item is not EmbeddingBatch { Batch: var batch })
                 continue;
-            
+
             var capacity = Context.BatchSize - batch.EmbeddingsCount;
             if (capacity < minCapacity)
                 continue;
-            
+
             if (batch.EmbeddingsCount < Context.BatchSize)
             {
                 _batchedTokenCountDirty = true;
                 return (batch, Epoch + (uint)(i - _batchQueueHead + 1) * 2);
             }
         }
-        
+
         // Add a new batch to the end of the queue
         var end = new LLamaBatchEmbeddings(Context.EmbeddingSize);
         _batchQueue.Add(new EmbeddingBatch(end));
@@ -400,14 +581,15 @@ public sealed class BatchedExecutor
     private interface IBatch
     {
         int ItemCount { get; }
-        
+
         Task<DecodeResult> DecodeAsync(LLamaContext ctx, CancellationToken token);
     }
-    
-    private class TokenBatch(LLamaBatch batch)
+
+    private class TokenBatch(LLamaBatch batch, bool isGenerationBatch = false)
         : IBatch
     {
         public readonly LLamaBatch Batch = batch;
+        public readonly bool IsGenerationBatch = isGenerationBatch;
         public int ItemCount => Batch.TokenCount;
 
         public Task<DecodeResult> DecodeAsync(LLamaContext ctx, CancellationToken token)
@@ -415,7 +597,7 @@ public sealed class BatchedExecutor
             return ctx.DecodeAsync(Batch, token);
         }
     }
-    
+
     private class EmbeddingBatch(LLamaBatchEmbeddings batch)
         : IBatch
     {
