@@ -116,7 +116,8 @@ public static class LLamaExecutorExtensions
             ChatHistory history = new();
 
             if (executor is not StatefulExecutorBase seb ||
-                seb.GetStateData() is InteractiveExecutor.InteractiveExecutorState { IsPromptRun: true })
+                seb.GetStateData() is InteractiveExecutor.InteractiveExecutorState { IsPromptRun: true }
+                    or InstructExecutor.InstructExecutorState { IsPromptRun: true })
             {
                 foreach (var message in messages)
                 {
@@ -135,7 +136,7 @@ public static class LLamaExecutorExtensions
             }
             else
             {
-                // Stateless executor with IsPromptRun = false: use only the last message.
+                // Stateful executor which already holds the earlier conversation: use only the last message.
                 history.AddMessage(AuthorRole.User, string.Concat(messages.LastOrDefault()?.Contents.OfType<TextContent>() ?? []));
             }
          

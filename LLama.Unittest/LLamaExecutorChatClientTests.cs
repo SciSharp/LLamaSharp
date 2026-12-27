@@ -162,6 +162,63 @@ public sealed class LLamaExecutorChatClientTests
         Assert.Contains("User:", executor.InferenceParams!.AntiPrompts);
     }
 
+    [Fact]
+    public async Task InstructExecutorPromptRunKeepsFullHistory()
+    {
+        // The constructor needs a context and a model, neither of which is used before the history is transformed.
+        var executor = (PromptRunInstructExecutor)RuntimeHelpers.GetUninitializedObject(typeof(PromptRunInstructExecutor));
+        var transform = new CapturingHistoryTransform();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => executor.AsChatClient(historyTransform: transform).GetResponseAsync(
+            [
+                new ChatMessage(ChatRole.System, "system"),
+                new ChatMessage(ChatRole.User, "first"),
+                new ChatMessage(ChatRole.Assistant, "reply"),
+                new ChatMessage(ChatRole.User, "second"),
+            ],
+            new ChatOptions { Instructions = "instructions" },
+            cancellationToken: TestContext.Current.CancellationToken
+        ));
+
+        Assert.Equal(
+            [
+                (AuthorRole.System, "system"),
+                (AuthorRole.User, "first"),
+                (AuthorRole.Assistant, "reply"),
+                (AuthorRole.User, "second"),
+                (AuthorRole.System, "instructions"),
+            ],
+            transform.History!.Messages.Select(m => (m.AuthorRole, m.Content))
+        );
+    }
+
+    /// <summary>
+    /// An <see cref="InstructExecutor"/> which has not processed its prompt yet.
+    /// </summary>
+    private sealed class PromptRunInstructExecutor(LLamaContext context)
+        : InstructExecutor(context)
+    {
+        public override ExecutorBaseState GetStateData() => new InstructExecutorState { IsPromptRun = true };
+    }
+
+    /// <summary>
+    /// Records the history it is given, then stops before inference.
+    /// </summary>
+    private sealed class CapturingHistoryTransform : IHistoryTransform
+    {
+        public ChatHistory? History { get; private set; }
+
+        public string HistoryToText(ChatHistory history)
+        {
+            History = history;
+            throw new OperationCanceledException();
+        }
+
+        public ChatHistory TextToHistory(AuthorRole role, string text) => throw new NotSupportedException();
+
+        public IHistoryTransform Clone() => throw new NotSupportedException();
+    }
+
     /// <summary>
     /// Records the inference parameters it is given, without a model.
     /// </summary>
