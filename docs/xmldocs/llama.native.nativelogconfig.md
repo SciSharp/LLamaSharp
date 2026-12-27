@@ -19,7 +19,7 @@ Attributes [NullableContextAttribute](https://learn.microsoft.com/en-us/dotnet/a
 
 ### **llama_log_set(LLamaLogCallback)**
 
-Register a callback to receive llama log messages
+Register a callback to receive llama and mtmd log messages
 
 ```csharp
 public static void llama_log_set(LLamaLogCallback? logCallback)
