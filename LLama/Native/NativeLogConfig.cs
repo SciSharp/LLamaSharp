@@ -1,3 +1,4 @@
+using System;
 using System.Text;
 using System.Threading;
 using Microsoft.Extensions.Logging;
@@ -24,12 +25,25 @@ public static class NativeLogConfig
     private static extern void native_llama_log_set(LLamaLogCallback? logCallback);
 
     /// <summary>
+    /// Register a callback to receive mtmd log messages. The mtmd library keeps a log callback of its own, separate from the one in llama.cpp.
+    /// </summary>
+    /// <param name="logCallback"></param>
+    /// <param name="userData"></param>
+    [DllImport(NativeApi.mtmdLibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mtmd_helper_log_set")]
+    private static extern void native_mtmd_helper_log_set(LLamaLogCallback? logCallback, IntPtr userData);
+
+    /// <summary>
+    /// Whether an mtmd model has been loaded. Until then the log callback is not passed on to mtmd, because that would load the library.
+    /// </summary>
+    private static bool _mtmdInUse;
+
+    /// <summary>
     /// A GC handle for the current log callback to ensure the callback is not collected
     /// </summary>
     private static GCHandle? _currentLogCallbackHandle;
 
     /// <summary>
-    /// Register a callback to receive llama log messages
+    /// Register a callback to receive llama and mtmd log messages
     /// </summary>
     /// <param name="logCallback"></param>
 #pragma warning disable IDE1006 // Naming Styles (name imitates llama.cpp)
@@ -40,6 +54,8 @@ public static class NativeLogConfig
         {
             // The library is loaded, just pass the callback directly to llama.cpp
             native_llama_log_set(logCallback);
+            if (_mtmdInUse)
+                native_mtmd_helper_log_set(logCallback, IntPtr.Zero);
 
             // Save a GC handle, to ensure the callback is not collected
             _currentLogCallbackHandle?.Free();
@@ -56,7 +72,20 @@ public static class NativeLogConfig
     }
 
     /// <summary>
-    /// Register a callback to receive llama log messages
+    /// Pass the current log callback on to mtmd, and all later ones, too. Call this before the first call into mtmd that writes log messages.
+    /// </summary>
+    internal static void EnableMtmdLogging()
+    {
+        if (_mtmdInUse)
+            return;
+        _mtmdInUse = true;
+
+        if (_currentLogCallbackHandle?.Target is LLamaLogCallback logCallback)
+            native_mtmd_helper_log_set(logCallback, IntPtr.Zero);
+    }
+
+    /// <summary>
+    /// Register a callback to receive llama and mtmd log messages
     /// </summary>
     /// <param name="logger"></param>
 #pragma warning disable IDE1006 // Naming Styles (name imitates llama.cpp)
