@@ -44,6 +44,8 @@ namespace LLama.Native
 
             using var pathUtf8 = PinnedUtf8String.Create(modelPath) ?? throw new ArgumentNullException(nameof(modelPath));
 
+            NativeLogConfig.EnableMtmdLogging();
+
             unsafe
             {
                 SafeMtmdModelHandle handle;
