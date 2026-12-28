@@ -20,6 +20,79 @@ namespace LLama.Native
         /// </summary>
         internal static IntPtr LoadedGgmlBaseHandle;
 
+#if NET6_0_OR_GREATER
+        /// <summary>
+        /// Get the dependencies to load before a llama/mtmd library, in load order. The first entry is ggml-base and the last is ggml.
+        /// </summary>
+        /// <param name="platform">The OS platform</param>
+        /// <param name="os">The runtime folder name, e.g. "win-x64" or "linux-arm64"</param>
+        /// <param name="libPrefix">The library file prefix, "lib" or empty</param>
+        /// <param name="ext">The library file extension, including the dot</param>
+        /// <param name="currentRuntimeDirectory">The folder holding the llama/mtmd library being loaded</param>
+        /// <param name="metadata">The metadata of the library being loaded, if any</param>
+        internal static List<string> GetDependencyPaths(OSPlatform platform, string os, string libPrefix, string ext, string currentRuntimeDirectory, NativeLibraryMetadata? metadata)
+        {
+            var dependencyPaths = new List<string>();
+            
+            // We should always load ggml-base from the current runtime directory
+            var ggmlBasePath = Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-base{ext}");
+            dependencyPaths.Add(ggmlBasePath);
+
+            // If the library has metadata, we can check if we need to load additional dependencies
+            if (metadata != null)
+            {
+                if (platform == OSPlatform.OSX)
+                {
+                    // On OSX, we should load the CPU backend from the current directory
+                    
+                    // ggml-cpu
+                    dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-cpu{ext}"));
+
+                    // ggml-metal (only supported on osx-arm64)
+                    if (os == "osx-arm64")
+                        dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-metal{ext}"));
+                    
+                    // ggml-blas (osx-x64, osx-x64-rosetta2 and osx-arm64 all have blas)
+                    dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-blas{ext}"));
+                }
+                else
+                {
+                    // On other platforms (Windows, Linux), we need to load the CPU backend from the specified AVX level directory
+                    // We are using the AVX level supplied by NativeLibraryConfig, which automatically detects the highest supported AVX level for us.
+                    // ARM64 has a single CPU build, which sits directly in the native folder.
+                    if (os == "linux-arm64" || os == "win-arm64")
+                    {
+                        dependencyPaths.Add(Path.Combine(
+                            $"runtimes/{os}/native",
+                            $"{libPrefix}ggml-cpu{ext}"
+                        ));
+                    }
+                    else
+                    {
+                        dependencyPaths.Add(Path.Combine(
+                            $"runtimes/{os}/native/{NativeLibraryConfig.AvxLevelToString(metadata.AvxLevel)}",
+                            $"{libPrefix}ggml-cpu{ext}"
+                        ));
+                    }
+
+                    // ggml-cuda
+                    if (metadata.UseCuda)
+                        dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-cuda{ext}"));
+
+                    // ggml-vulkan
+                    if (metadata.UseVulkan)
+                        dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-vulkan{ext}"));
+                }
+            }
+            
+            // And finally, we can add ggml
+            var ggmlPath = Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml{ext}");
+            dependencyPaths.Add(ggmlPath);
+            
+            return dependencyPaths;
+        }
+#endif
+
         /// <summary>
         /// Try to load libllama/mtmd, using CPU feature detection to try and load a more specialised DLL if possible
         /// </summary>
@@ -73,62 +146,9 @@ namespace LLama.Native
                     }
 
                     // List which will hold all paths to dependencies to load
-                    var dependencyPaths = new List<string>();
-                    
-                    // We should always load ggml-base from the current runtime directory
-                    var ggmlBasePath = Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-base{ext}");
-                    dependencyPaths.Add(ggmlBasePath);
-
-                    // If the library has metadata, we can check if we need to load additional dependencies
-                    if (library.Metadata != null)
-                    {
-                        if (systemInfo.OSPlatform == OSPlatform.OSX)
-                        {
-                            // On OSX, we should load the CPU backend from the current directory
-                            
-                            // ggml-cpu
-                            dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-cpu{ext}"));
-
-                            // ggml-metal (only supported on osx-arm64)
-                            if (os == "osx-arm64")
-                                dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-metal{ext}"));
-                            
-                            // ggml-blas (osx-x64, osx-x64-rosetta2 and osx-arm64 all have blas)
-                            dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-blas{ext}"));
-                        }
-                        else
-                        {
-                            // On other platforms (Windows, Linux), we need to load the CPU backend from the specified AVX level directory
-                            // We are using the AVX level supplied by NativeLibraryConfig, which automatically detects the highest supported AVX level for us
-                            
-                            if (os == "linux-arm64"){
-                                dependencyPaths.Add(Path.Combine(
-                                    $"runtimes/{os}/native", 
-                                    $"{libPrefix}ggml-cpu{ext}"
-                                ));
-                            }
-                            else{
-                                // ggml-cpu
-                                dependencyPaths.Add(Path.Combine(
-                                    $"runtimes/{os}/native/{NativeLibraryConfig.AvxLevelToString(library.Metadata.AvxLevel)}",
-                                    $"{libPrefix}ggml-cpu{ext}"
-                                ));
-
-                                // ggml-cuda
-                                if (library.Metadata.UseCuda)
-                                    dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-cuda{ext}"));
-                        
-                                // ggml-vulkan
-                                if (library.Metadata.UseVulkan)
-                                    dependencyPaths.Add(Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml-vulkan{ext}"));
-                            }
-
-                        }
-                    }
-                    
-                    // And finally, we can add ggml
-                    var ggmlPath = Path.Combine(currentRuntimeDirectory, $"{libPrefix}ggml{ext}");
-                    dependencyPaths.Add(ggmlPath);
+                    var dependencyPaths = GetDependencyPaths(systemInfo.OSPlatform, os, libPrefix, ext, currentRuntimeDirectory, library.Metadata);
+                    var ggmlBasePath = dependencyPaths[0];
+                    var ggmlPath = dependencyPaths[dependencyPaths.Count - 1];
                     
                     // Now, we will loop through our dependencyPaths and try to load them one by one
                     foreach (var dependencyPath in dependencyPaths)
