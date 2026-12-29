@@ -7,7 +7,8 @@ on:
       - completed
   # Manual run, used to repair a release whose push to nuget.org stopped partway (for example one package
   # rejected as too large, so the packages after it were never pushed). Run it from the commit that was
-  # released, so the repaired packages match the ones already published.
+  # released, so the repaired packages match the ones already published. Manual runs are repairs only:
+  # without "repair" ticked the job is skipped.
   workflow_dispatch:
     inputs:
       repair:
@@ -17,7 +18,9 @@ on:
 
 jobs:
   release_to_nuget:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # A manual run only goes ahead as a repair ("repair" ticked). A new version is released only through
+    # release-trigger (a merged release PR), so a manual run can't publish from an unreviewed branch.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.repair) || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-22.04
     # nuget.org Trusted Publishing (#1429): the SciSharp policy for this repository requires this environment.
     environment: nuget
