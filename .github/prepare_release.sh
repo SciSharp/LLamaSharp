@@ -27,9 +27,20 @@ if ! echo "$published" | grep -Fq '"versions"'; then
   exit 1
 fi
 
-if echo "$published" | grep -Fq "\"$version\""; then
+if [[ "$RELEASE_REPAIR" == "true" ]]; then
+  # Repair mode (manual run of auto-release with "repair" ticked): the opposite check.
+  # The version must already be on nuget.org, so a repair can only fill in packages
+  # missing from an existing release; the push skips the ones that are already there.
+  if ! echo "$published" | grep -Fq "\"$version\""; then
+    echo "Repair requested, but LLamaSharp $version is not on nuget.org, so there is nothing to repair."
+    echo "Run a normal release for a new version instead."
+    exit 1
+  fi
+  echo "Repairing LLamaSharp $version: packages already on nuget.org will be skipped by the push."
+elif echo "$published" | grep -Fq "\"$version\""; then
   echo "LLamaSharp $version is already published on nuget.org."
-  echo "Bump <Version> in LLama/LLamaSharp.csproj before releasing again."
+  echo "Bump <Version> in LLama/LLamaSharp.csproj before releasing again,"
+  echo "or run auto-release manually with \"repair\" ticked to push packages missing from $version."
   exit 1
 fi
 
