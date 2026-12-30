@@ -424,7 +424,7 @@ jobs:
             run: |
                 # LunarG has no arm64 packages, so use the distro's Vulkan headers and loader.
                 sudo apt-get update
-                sudo apt-get install -y libvulkan-dev
+                sudo apt-get install -y libvulkan-dev glslc
           - name: Download dependencies - Windows
             if: ${{ matrix.os == 'windows-2025' }}
             run: |
