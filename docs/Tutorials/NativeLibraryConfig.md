@@ -16,6 +16,8 @@ Before introducing the way to customize native library loading, please follow th
 
 We provide `LLama.Native.NativeLibraryConfig` class with singleton mode to allow users to customize the loading process of the native library. Any method of it should be called before the model loading, because a native library file must be decided before any model is loaded.
 
+NOTE: The automatic loading of the backend needs the `net10.0` build of LLamaSharp. Apps that target .NET 8 or .NET 9 get the `netstandard2.0` build, as do .NET Framework and Unity apps. That build does not load the backend automatically and does not have the methods that select a library, such as `WithCuda` and `WithAvx`. As of version 1.1.2 it does not have `WithLibrary` either. If you can't target `net10.0`, copy all the native libraries from one folder of the backend package (for example `runtimes/linux-x64/native/avx2` in your output folder) to a folder where the runtime looks for native libraries, usually the one that contains `LLamaSharp.dll`. The CUDA and Vulkan folders do not contain the `ggml-cpu` library, so for them also copy that library from a CPU folder, such as `avx2`.
+
 ### Load specified native library file
 
 All you need to do is adding the following code to the very beginning of your code.
