@@ -613,10 +613,17 @@ namespace LLama
             };
 
             await PreprocessInputs(prompt, args, cancellationToken);
-            // First run adds the prompt to the _embeds
+            // First run adds the prompt to the _embeds, up to BatchSize tokens
             await InferInternal(inferenceParams, args, cancellationToken);
-            // Second run puts it through decode
+            // Second run puts it through decode, and adds the next BatchSize tokens to the _embeds
             await InferInternal(inferenceParams, args, cancellationToken);
+            // Keep going until the whole prompt is decoded. If it does not fit into the context stop here, the next
+            // call to InferAsync handles the rest with the overflow strategy that was passed to it.
+            while (_embeds.Count > 0 && _pastTokensCount + _embeds.Count <= Context.ContextSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await InferInternal(inferenceParams, args, cancellationToken);
+            }
         }   
 
         /// <summary>

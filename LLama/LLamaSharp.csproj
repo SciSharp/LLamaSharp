@@ -59,7 +59,7 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <BinaryReleaseId>llamacpp_v1.1.1_2</BinaryReleaseId>
+    <BinaryReleaseId>llamacpp_v1.1.1_3</BinaryReleaseId>
   </PropertyGroup>
 
   <PropertyGroup>

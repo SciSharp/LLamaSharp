@@ -163,8 +163,6 @@ namespace LLama
             }
             else
             {
-                _consumedTokensCount = _embed_inps.Count;
-
                 // Don't append the template tokens if continuation is requested (by providing a null prompt)
                 if (text != null)
                 {
