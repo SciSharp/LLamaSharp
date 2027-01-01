@@ -207,7 +207,7 @@ namespace LLama.Abstractions
         private readonly int _valueInt;
         private readonly float _valueFloat;
         private readonly bool _valueBool;
-        private readonly byte[]? _valueString;
+        private readonly string? _valueString;
 
         /// <summary>
         /// Create a new override for an int key
@@ -253,10 +253,10 @@ namespace LLama.Abstractions
         public MetadataOverride(string key, string value)
         {
             Key = key;
-            _valueString = Encoding.UTF8.GetBytes(value); 
+            _valueString = value;
             Type = LLamaModelKvOverrideType.String;
 
-            if (_valueString.Length > 128)
+            if (Encoding.UTF8.GetByteCount(value) >= 128)
                 throw new ArgumentException("Value string is too long, must be < 128 UTF8 bytes", nameof(value));
         }
 
@@ -277,7 +277,7 @@ namespace LLama.Abstractions
                     unsafe
                     {
                         fixed (byte* strValPtr = dest.StringValue)
-                            new Span<byte>(_valueString!).CopyTo(new Span<byte>(strValPtr, 128));
+                            Encoding.UTF8.GetBytes(_valueString!).CopyTo(new Span<byte>(strValPtr, 128));
                     }
                     break;
                 default:
@@ -297,6 +297,9 @@ namespace LLama.Abstractions
                     break;
                 case LLamaModelKvOverrideType.Bool:
                     writer.WriteBooleanValue(_valueBool);
+                    break;
+                case LLamaModelKvOverrideType.String:
+                    writer.WriteStringValue(_valueString);
                     break;
                 default:
                     throw new InvalidEnumArgumentException($"Unknown {nameof(LLamaModelKvOverrideType)} value: {Type}");
@@ -320,6 +323,7 @@ namespace LLama.Abstractions
                 LLamaModelKvOverrideType.Int => new MetadataOverride(ktv.Key, ktv.Value.GetInt32()),
                 LLamaModelKvOverrideType.Float => new MetadataOverride(ktv.Key, ktv.Value.GetSingle()),
                 LLamaModelKvOverrideType.Bool => new MetadataOverride(ktv.Key, ktv.Value.GetBoolean()),
+                LLamaModelKvOverrideType.String => new MetadataOverride(ktv.Key, ktv.Value.GetString()!),
                 _ => throw new JsonException(),
             };
         }

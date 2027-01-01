@@ -1,8 +1,10 @@
 using LLama.Common;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using LLama.Abstractions;
 using LLama.Exceptions;
 using LLama.Extensions;
+using LLama.Native;
 
 namespace LLama.Unittest
 {
@@ -29,6 +31,7 @@ namespace LLama.Unittest
                     new MetadataOverride("hello", true),
                     new MetadataOverride("world", 17),
                     new MetadataOverride("cats", 17f),
+                    new MetadataOverride("name", "cafe\u00e9 \"quoted\""),
                 }
             };
 
@@ -61,6 +64,34 @@ namespace LLama.Unittest
             Assert.True(b1.SequenceEqual(b2));
 
             Assert.Equal(expected, actual);
+        }
+
+        [Fact]
+        public void MetadataOverrideStringEquality()
+        {
+            Assert.Equal(new MetadataOverride("key", "value"), new MetadataOverride("key", "value"));
+            Assert.NotEqual(new MetadataOverride("key", "value"), new MetadataOverride("key", "other"));
+        }
+
+        [Fact]
+        public unsafe void MetadataOverrideStringIsPassedToNativeParams()
+        {
+            var @params = new ModelParams("abc/123")
+            {
+                MetadataOverrides = { new MetadataOverride("key", "cafe\u00e9") },
+            };
+
+            using var disposer = @params.ToLlamaModelParams(out var result);
+
+            Assert.Equal(LLamaModelKvOverrideType.String, result.kv_overrides[0].Tag);
+            Assert.Equal("cafe\u00e9", Marshal.PtrToStringUTF8((IntPtr)result.kv_overrides[0].StringValue));
+        }
+
+        [Fact]
+        public void MetadataOverrideStringLeavesRoomForNullTerminator()
+        {
+            _ = new MetadataOverride("key", new string('a', 127));
+            Assert.Throws<ArgumentException>(() => new MetadataOverride("key", new string('a', 128)));
         }
 
         [Fact]
