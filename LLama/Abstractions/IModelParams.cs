@@ -256,7 +256,7 @@ namespace LLama.Abstractions
             _valueString = value;
             Type = LLamaModelKvOverrideType.String;
 
-            if (Encoding.UTF8.GetByteCount(value) > 128)
+            if (Encoding.UTF8.GetByteCount(value) >= 128)
                 throw new ArgumentException("Value string is too long, must be < 128 UTF8 bytes", nameof(value));
         }
 
