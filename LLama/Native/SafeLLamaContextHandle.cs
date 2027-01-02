@@ -45,6 +45,16 @@ namespace LLama.Native
         public uint RecurrentRollbackSnapshots => llama_n_rs_seq(this);
 
         /// <summary>
+        /// Returns true if this context is paired with another context via <c>ctx_other</c> (e.g., an MTP draft context paired to its target context)
+        /// </summary>
+        public bool HasPairedContext => llama_get_ctx_other(this) != IntPtr.Zero;
+
+        /// <summary>
+        /// Returns true if this context accepts extended batch entries added with <see cref="SafeLLamaBatchExtHandle.AddEmbeddingRow"/>
+        /// </summary>
+        public bool SupportsEmbeddingRow => llama_supports_embd_row(this);
+
+        /// <summary>
         /// Get or set the number of threads used for generation of a single token.
         /// </summary>
         public int GenerationThreads
@@ -471,6 +481,75 @@ namespace LLama.Native
         /// <returns></returns>
         [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern uint llama_n_rs_seq(SafeLLamaContextHandle ctx);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr llama_get_ctx_other(SafeLLamaContextHandle ctx);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void llama_set_embeddings_nextn(
+            SafeLLamaContextHandle ctx,
+            [MarshalAs(UnmanagedType.U1)] bool value,
+            [MarshalAs(UnmanagedType.U1)] bool masked);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void llama_set_nextn_layer_offset(SafeLLamaContextHandle ctx, int offset);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe float* llama_get_embeddings_nextn(SafeLLamaContextHandle ctx);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe float* llama_get_embeddings_nextn_ith(SafeLLamaContextHandle ctx, int i);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void llama_set_embeddings_layer_inp(
+            SafeLLamaContextHandle ctx,
+            uint lid,
+            [MarshalAs(UnmanagedType.U1)] bool value);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe float* llama_get_embeddings_layer_inp(SafeLLamaContextHandle ctx, uint lid);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void llama_set_embeddings_layer_inp_dev(
+            SafeLLamaContextHandle ctx,
+            [MarshalAs(UnmanagedType.U1)] bool value);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool llama_supports_embd_row(SafeLLamaContextHandle ctx);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool llama_set_embeddings_nextn_dev(
+            SafeLLamaContextHandle ctx,
+            [MarshalAs(UnmanagedType.U1)] bool value);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern unsafe bool llama_get_embeddings_nextn_rows(
+            SafeLLamaContextHandle ctx,
+            long row0,
+            long n_rows,
+            float* @out);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern unsafe bool llama_set_embeddings_nextn_rows(
+            SafeLLamaContextHandle ctx,
+            long row0,
+            long n_rows,
+            float* data);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool llama_set_ctx_state_src(SafeLLamaContextHandle ctx, SafeLLamaContextHandle ctx_src);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "llama_set_ctx_state_src")]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool llama_set_ctx_state_src_raw(SafeLLamaContextHandle ctx, IntPtr ctx_src);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int llama_process(SafeLLamaContextHandle ctx, LLamaProcessType type, SafeLLamaBatchExtHandle batch);
         #endregion
 
         #region Setters
@@ -615,6 +694,184 @@ namespace LLama.Native
                 Debug.Assert(embd != null);
                 return new Span<float>(embd, model.EmbeddingSize);
             }
+        }
+        #endregion
+
+        #region NextN / Speculative Decoding
+        /// <summary>
+        /// Enables or disables NextN hidden-state embedding extraction for this context.
+        /// </summary>
+        /// <param name="value"><c>true</c> to capture NextN hidden states during decode.</param>
+        /// <param name="masked">If <c>true</c>, only tokens with output logits requested are captured; if <c>false</c>, all batch tokens are captured.</param>
+        public void SetEmbeddingsNextn(bool value, bool masked = false)
+        {
+            ThrowIfDisposed();
+            llama_set_embeddings_nextn(this, value, masked);
+        }
+
+        /// <summary>
+        /// Selects which appended NextN head the <c>DECODER_MTP</c> graph executes (<c>il = n_layer + offset</c>). Default is 0.
+        /// </summary>
+        /// <param name="offset">Zero-based offset of the NextN layer to run.</param>
+        public void SetNextnLayerOffset(int offset)
+        {
+            ThrowIfDisposed();
+            llama_set_nextn_layer_offset(this, offset);
+        }
+
+        /// <summary>
+        /// Gets a span over host-resident NextN embeddings produced by the last decode call, or an empty span if unavailable.
+        /// </summary>
+        /// <param name="numTokens">Number of token rows to expose.</param>
+        public Span<float> GetEmbeddingsNextn(int numTokens = 1)
+        {
+            var model = ThrowIfDisposed();
+            if (numTokens < 0)
+                throw new ArgumentOutOfRangeException(nameof(numTokens), "Token count must be non-negative.");
+            if (numTokens == 0)
+                return Span<float>.Empty;
+
+            unsafe
+            {
+                var embd = llama_get_embeddings_nextn(this);
+                return embd == null ? Span<float>.Empty : new Span<float>(embd, checked(model.NextnEmbeddingSize * numTokens));
+            }
+        }
+
+        /// <summary>
+        /// Gets a span over the NextN embedding row for the <paramref name="i"/>-th token of the last decode call, or an empty span if unavailable.
+        /// </summary>
+        /// <param name="i">Token index (negative values index from the end, e.g., <c>-1</c> is the last token).</param>
+        public Span<float> GetEmbeddingsNextnIth(int i)
+        {
+            var model = ThrowIfDisposed();
+
+            unsafe
+            {
+                var embd = llama_get_embeddings_nextn_ith(this, i);
+                return embd == null ? Span<float>.Empty : new Span<float>(embd, model.NextnEmbeddingSize);
+            }
+        }
+
+        /// <summary>
+        /// Enables or disables extraction of the input embeddings of layer <paramref name="layerId"/>.
+        /// </summary>
+        /// <param name="layerId">Zero-based layer index.</param>
+        /// <param name="value"><c>true</c> to enable extraction; <c>false</c> to disable.</param>
+        public void SetEmbeddingsLayerInput(uint layerId, bool value)
+        {
+            ThrowIfDisposed();
+            llama_set_embeddings_layer_inp(this, layerId, value);
+        }
+
+        /// <summary>
+        /// Gets a span over the extracted input embeddings of layer <paramref name="layerId"/>, or an empty span if unavailable.
+        /// </summary>
+        /// <param name="layerId">Zero-based layer index.</param>
+        /// <param name="numTokens">Number of token rows to expose.</param>
+        public Span<float> GetEmbeddingsLayerInput(uint layerId, int numTokens = 1)
+        {
+            var model = ThrowIfDisposed();
+            if (numTokens < 0)
+                throw new ArgumentOutOfRangeException(nameof(numTokens), "Token count must be non-negative.");
+            if (numTokens == 0)
+                return Span<float>.Empty;
+
+            unsafe
+            {
+                var embd = llama_get_embeddings_layer_inp(this, layerId);
+                return embd == null ? Span<float>.Empty : new Span<float>(embd, checked(model.EmbeddingSize * numTokens));
+            }
+        }
+
+        /// <summary>
+        /// Configures whether enabled layer inputs are written to a device buffer instead of host memory.
+        /// </summary>
+        /// <param name="value"><c>true</c> to use a device buffer.</param>
+        public void SetEmbeddingsLayerInputDevice(bool value)
+        {
+            ThrowIfDisposed();
+            llama_set_embeddings_layer_inp_dev(this, value);
+        }
+
+        /// <summary>
+        /// Configures whether unmasked <c>h_nextn</c> rows are written to a device buffer instead of host memory.
+        /// </summary>
+        /// <param name="value"><c>true</c> to enable device-resident NextN rows.</param>
+        /// <returns><c>true</c> if the device buffer is active; <c>false</c> if rows will fall back to host memory.</returns>
+        public bool SetEmbeddingsNextnDevice(bool value)
+        {
+            ThrowIfDisposed();
+            return llama_set_embeddings_nextn_dev(this, value);
+        }
+
+        /// <summary>
+        /// Copies rows from the <c>h_nextn</c> device buffer into <paramref name="destination"/>.
+        /// </summary>
+        /// <param name="row0">Starting row index in the device buffer.</param>
+        /// <param name="nRows">Number of rows to copy.</param>
+        /// <param name="destination">Destination host span (must hold at least <c>nRows * ModelHandle.NextnEmbeddingSize</c> floats).</param>
+        /// <returns><c>true</c> on success.</returns>
+        public bool GetEmbeddingsNextnRows(long row0, long nRows, Span<float> destination)
+        {
+            var model = ThrowIfDisposed();
+            if (nRows < 0)
+                throw new ArgumentOutOfRangeException(nameof(nRows), "Row count must be non-negative.");
+            if (nRows == 0)
+                return true;
+
+            var required = checked(nRows * model.NextnEmbeddingSize);
+            if (destination.Length < required)
+                throw new ArgumentException($"Destination span is too small ({destination.Length} < {required}).", nameof(destination));
+
+            unsafe
+            {
+                fixed (float* ptr = destination)
+                    return llama_get_embeddings_nextn_rows(this, row0, nRows, ptr);
+            }
+        }
+
+        /// <summary>
+        /// Copies rows from <paramref name="data"/> into the <c>h_nextn</c> device buffer (e.g., scratch rows at <c>n_batch + seq_id</c>).
+        /// </summary>
+        /// <param name="row0">Starting row index in the device buffer.</param>
+        /// <param name="nRows">Number of rows to copy.</param>
+        /// <param name="data">Source host span (must hold at least <c>nRows * ModelHandle.NextnEmbeddingSize</c> floats).</param>
+        /// <returns><c>true</c> on success.</returns>
+        public bool SetEmbeddingsNextnRows(long row0, long nRows, ReadOnlySpan<float> data)
+        {
+            var model = ThrowIfDisposed();
+            if (nRows < 0)
+                throw new ArgumentOutOfRangeException(nameof(nRows), "Row count must be non-negative.");
+            if (nRows == 0)
+                return true;
+
+            var required = checked(nRows * model.NextnEmbeddingSize);
+            if (data.Length < required)
+                throw new ArgumentException($"Source span is too small ({data.Length} < {required}).", nameof(data));
+
+            unsafe
+            {
+                fixed (float* ptr = data)
+                    return llama_set_embeddings_nextn_rows(this, row0, nRows, ptr);
+            }
+        }
+
+        /// <summary>
+        /// Binds this context to read device state rows (<see cref="SafeLLamaBatchExtHandle.SetStateEmbeddingRow"/>) directly from the <c>h_nextn</c> device buffer of <paramref name="sourceContext"/>.
+        /// </summary>
+        /// <param name="sourceContext">Source context, or <c>null</c> to unbind.</param>
+        /// <returns><c>true</c> if this context can decode batches using device state rows.</returns>
+        public bool SetStateSourceContext(SafeLLamaContextHandle? sourceContext)
+        {
+            ThrowIfDisposed();
+            if (sourceContext is null)
+                return llama_set_ctx_state_src_raw(this, IntPtr.Zero);
+
+            if (sourceContext.IsInvalid || sourceContext.IsClosed)
+                throw new ObjectDisposedException(nameof(sourceContext), "Source context handle must be valid and open.");
+
+            return llama_set_ctx_state_src(this, sourceContext);
         }
         #endregion
 
@@ -767,10 +1024,29 @@ namespace LLama.Native
         {
             if (batch.EmbeddingsCount == 0)
                 return DecodeResult.Ok;
-            
+
             lock (GlobalInferenceLock)
                 using (batch.ToNativeBatch(out var nb))
                     return (DecodeResult)llama_decode(this, nb);
+        }
+
+        /// <summary>
+        /// Processes an extended batch (<see cref="SafeLLamaBatchExtHandle"/>) against this context.
+        /// Return codes match <see cref="Decode(LLamaBatch)"/>.
+        /// </summary>
+        /// <param name="batch">The extended batch to process.</param>
+        /// <param name="type">Encode or decode mode (defaults to <see cref="LLamaProcessType.Decode"/>).</param>
+        /// <returns>The decode/encode status code.</returns>
+        public DecodeResult Process(SafeLLamaBatchExtHandle batch, LLamaProcessType type = LLamaProcessType.Decode)
+        {
+            ThrowIfDisposed();
+            if (batch is null)
+                throw new ArgumentNullException(nameof(batch));
+            if (batch.IsInvalid || batch.IsClosed)
+                throw new ObjectDisposedException(nameof(batch));
+
+            lock (GlobalInferenceLock)
+                return (DecodeResult)llama_process(this, type, batch);
         }
         #endregion
 
