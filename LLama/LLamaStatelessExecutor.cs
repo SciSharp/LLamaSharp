@@ -108,8 +108,7 @@ namespace LLama
 
         private static bool IsRecurrentOrHybrid(LLamaWeights weights)
         {
-            return weights.NativeHandle.IsRecurrent
-                || NativeApi.llama_model_is_hybrid(weights.NativeHandle.DangerousGetHandle());
+            return weights.NativeHandle.IsRecurrent || weights.NativeHandle.IsHybrid;
         }
 
         /// <inheritdoc />
@@ -154,13 +153,12 @@ namespace LLama
                 if (_useMtp)
                 {
                     // Pair the MTP draft context with the target context's hidden states without mutating caller-owned ModelParams.
-                    IntPtr targetHandle = Context.NativeHandle.DangerousGetHandle();
                     if (effectiveDraftParams is ModelParams mp)
                     {
                         effectiveDraftParams = mp with
                         {
                             ContextType = LLamaContextType.Mtp,
-                            CtxOther = targetHandle,
+                            CtxOther = Context.NativeHandle,
                             RecurrentRollbackSnapshots = 0,
                         };
                     }
@@ -172,7 +170,7 @@ namespace LLama
                                 "In MTP mode, custom IContextParams implementations must set ContextType = LLamaContextType.Mtp.");
                         }
 
-                        effectiveDraftParams.CtxOther = targetHandle;
+                        effectiveDraftParams.CtxOther = Context.NativeHandle;
                     }
                 }
                 else if (IsRecurrentOrHybrid(activeDraftWeights) && effectiveDraftParams.RecurrentRollbackSnapshots == 0)

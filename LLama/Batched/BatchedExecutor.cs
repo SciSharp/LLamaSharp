@@ -168,8 +168,7 @@ public sealed class BatchedExecutor
 
     private static bool IsRecurrentOrHybrid(LLamaWeights weights)
     {
-        return weights.NativeHandle.IsRecurrent
-            || NativeApi.llama_model_is_hybrid(weights.NativeHandle.DangerousGetHandle());
+        return weights.NativeHandle.IsRecurrent || weights.NativeHandle.IsHybrid;
     }
 
     /// <summary>
@@ -217,13 +216,12 @@ public sealed class BatchedExecutor
             if (useMtp)
             {
                 // Upstream llama.cpp v1.0 requires a dedicated LLAMA_CONTEXT_TYPE_MTP draft context paired via ctx_other.
-                IntPtr targetHandle = Context.NativeHandle.DangerousGetHandle();
                 if (activeDraftParams is ModelParams mp)
                 {
                     activeDraftParams = mp with
                     {
                         ContextType = LLamaContextType.Mtp,
-                        CtxOther = targetHandle,
+                        CtxOther = Context.NativeHandle,
                         RecurrentRollbackSnapshots = 0,
                     };
                 }
@@ -236,7 +234,7 @@ public sealed class BatchedExecutor
                             nameof(draftParams));
                     }
 
-                    activeDraftParams.CtxOther = targetHandle;
+                    activeDraftParams.CtxOther = Context.NativeHandle;
                 }
             }
             else if (IsRecurrentOrHybrid(activeDraftWeights) && activeDraftParams.RecurrentRollbackSnapshots == 0 && activeDraftParams is ModelParams draftMp)

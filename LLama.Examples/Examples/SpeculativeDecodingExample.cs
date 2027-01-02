@@ -132,8 +132,8 @@ namespace LLama.Examples.Examples
                 if (useMtp)
                 {
                     detectedMtpHeads = Math.Max(
-                        NativeApi.llama_model_n_layer_nextn((draftWeights ?? targetWeights).NativeHandle.DangerousGetHandle()),
-                        NativeApi.llama_model_n_layer_nextn(targetWeights.NativeHandle.DangerousGetHandle()));
+                        (draftWeights ?? targetWeights).NativeHandle.LayerCountMtp,
+                        targetWeights.NativeHandle.LayerCountMtp);
 
                     if (detectedMtpHeads <= 0)
                     {

@@ -102,10 +102,7 @@ namespace LLama.Speculative
                 throw new RuntimeError("Cannot initialize SpeculativeDecoder: Target or draft context handle is invalid.");
             }
 
-            IntPtr targetPtr = targetContext.DangerousGetHandle();
-            IntPtr draftPtr = draftContext.DangerousGetHandle();
-
-            if (useMtp && targetPtr == draftPtr)
+            if (useMtp && targetContext.DangerousGetHandle() == draftContext.DangerousGetHandle())
             {
                 throw new RuntimeError(
                     "In llama.cpp v1.0, MTP speculative decoding requires a dedicated draft context initialized with ContextType = LLamaContextType.Mtp and CtxOther set to the target context handle.");
@@ -116,20 +113,20 @@ namespace LLama.Speculative
             _draftTokens = draftTokens;
             _useMtp = useMtp;
 
-            IntPtr targetModel = NativeMethods.llama_get_model(targetPtr);
-            IntPtr draftModel = NativeMethods.llama_get_model(draftPtr);
+            var targetModel = targetContext.ModelHandle;
+            var draftModel = draftContext.ModelHandle;
 
-            _targetBatchSize = checked((int)NativeMethods.llama_n_batch(targetPtr));
-            _targetCtxSeq = checked((int)NativeMethods.llama_n_ctx_seq(targetPtr));
+            _targetBatchSize = checked((int)targetContext.BatchSize);
+            _targetCtxSeq = checked((int)NativeMethods.llama_n_ctx_seq(targetContext));
 
             _targetNeedsStateRollback =
-                (NativeMethods.llama_model_is_recurrent(targetModel) || NativeApi.llama_model_is_hybrid(targetModel)) &&
-                NativeApi.llama_n_rs_seq(targetPtr) == 0;
+                (targetModel.IsRecurrent || targetModel.IsHybrid) &&
+                targetContext.RecurrentRollbackSnapshots == 0;
 
             _draftNeedsStateRollback =
                 !useMtp &&
-                (NativeMethods.llama_model_is_recurrent(draftModel) || NativeApi.llama_model_is_hybrid(draftModel)) &&
-                NativeApi.llama_n_rs_seq(draftPtr) == 0;
+                (draftModel.IsRecurrent || draftModel.IsHybrid) &&
+                draftContext.RecurrentRollbackSnapshots == 0;
 
             _targetSampler = SafeLLamaSamplerChainHandle.Create(LLamaSamplerChainParams.Default());
             _targetSampler.AddGreedySampler();
@@ -141,9 +138,7 @@ namespace LLama.Speculative
             {
                 if (_useMtp)
                 {
-                    _nLayerNextn = Math.Max(
-                        NativeApi.llama_model_n_layer_nextn(draftModel),
-                        NativeApi.llama_model_n_layer_nextn(targetModel));
+                    _nLayerNextn = Math.Max(draftModel.LayerCountMtp, targetModel.LayerCountMtp);
                     if (_nLayerNextn <= 0)
                     {
                         throw new RuntimeError(
@@ -151,7 +146,7 @@ namespace LLama.Speculative
                     }
 
                     int targetNextn = GetNextnEmbeddingSize(targetModel);
-                    int draftNextn = (draftModel == targetModel)
+                    int draftNextn = ReferenceEquals(draftModel, targetModel)
                         ? targetNextn
                         : GetNextnEmbeddingSize(draftModel);
 
@@ -168,23 +163,23 @@ namespace LLama.Speculative
                     _scratchH = new float[_nEmbdNextn];
 
                     // Capture unmasked NextN hidden states for all decoded target tokens.
-                    NativeApi.llama_set_embeddings_nextn(targetPtr, value: true, masked: false);
+                    _targetContext.SetEmbeddingsNextn(value: true, masked: false);
 
                     // Prefer zero-copy device buffer routing when supported by the backend.
-                    bool devRows = NativeApi.llama_set_embeddings_nextn_dev(targetPtr, true)
-                                && NativeApi.llama_set_ctx_state_src(draftPtr, targetPtr);
+                    bool devRows = _targetContext.SetEmbeddingsNextnDevice(true)
+                                && _draftContext.SetStateSourceContext(_targetContext);
                     if (!devRows)
                     {
-                        NativeApi.llama_set_ctx_state_src(draftPtr, IntPtr.Zero);
-                        NativeApi.llama_set_embeddings_nextn_dev(targetPtr, false);
+                        _draftContext.SetStateSourceContext(null);
+                        _targetContext.SetEmbeddingsNextnDevice(false);
                     }
                     _useDeviceStateRows = devRows;
 
                     // Enable NextN hidden states on the draft context when chaining > 1 draft step.
                     if (_draftTokens > 1)
                     {
-                        NativeApi.llama_set_embeddings_nextn(draftPtr, value: true, masked: false);
-                        _useDraftDeviceStateRows = _useDeviceStateRows && NativeApi.llama_set_embeddings_nextn_dev(draftPtr, true);
+                        _draftContext.SetEmbeddingsNextn(value: true, masked: false);
+                        _useDraftDeviceStateRows = _useDeviceStateRows && _draftContext.SetEmbeddingsNextnDevice(true);
                     }
 
                     _draftBatchExt = SafeLLamaBatchExtHandle.Create(_draftContext);
@@ -203,20 +198,10 @@ namespace LLama.Speculative
             }
         }
 
-        private static int GetNextnEmbeddingSize(IntPtr model)
+        private static int GetNextnEmbeddingSize(SafeLlamaModelHandle model)
         {
-            try
-            {
-                int n = NativeApi.llama_model_n_embd_nextn(model);
-                if (n > 0)
-                    return n;
-            }
-            catch (EntryPointNotFoundException)
-            {
-                // Older native binaries (e.g., llama.cpp v1.1.1 / 1579b02) predating upstream PR #34462.
-            }
-
-            return NativeMethods.llama_model_n_embd_out(model);
+            int n = model.NextnEmbeddingSize;
+            return n > 0 ? n : model.EmbeddingSizeOut;
         }
 
         /// <summary>
@@ -234,9 +219,7 @@ namespace LLama.Speculative
             if (entries.Count == 0)
                 return;
 
-            IntPtr targetPtr = _targetContext.DangerousGetHandle();
-            IntPtr draftPtr = _draftContext.DangerousGetHandle();
-            IntPtr draftExtPtr = _draftBatchExt!.DangerousGetHandle();
+            var draftBatchExt = _draftBatchExt!;
 
             // Group token entries by sequence while preserving original target batch row indices.
             var perSeq = new Dictionary<int, List<(int BatchRow, int Token, int Pos)>>();
@@ -251,9 +234,9 @@ namespace LLama.Speculative
                 list.Add((row, e.Token, e.Pos));
             }
 
-            NativeApi.llama_set_nextn_layer_offset(draftPtr, 0);
+            _draftContext.SetNextnLayerOffset(0);
             if (_useDeviceStateRows)
-                NativeApi.llama_set_ctx_state_src(draftPtr, targetPtr);
+                _draftContext.SetStateSourceContext(_targetContext);
 
             // Feed (token[k], pos[k-1], h_nextn[row[k-1]]) into the MTP context to warm its KV cache.
             foreach (var kvp in perSeq)
@@ -266,13 +249,13 @@ namespace LLama.Speculative
 
                 if (startIndex < seqTokens.Count)
                 {
-                    _draftBatchExt.Clear();
+                    draftBatchExt.Clear();
 
                     if (_useDeviceStateRows)
                     {
                         int scratchRow = _targetBatchSize + seqId;
                         if (hasPriorH)
-                            UploadDeviceNextnRow(targetPtr, scratchRow, priorH!);
+                            UploadDeviceNextnRow(scratchRow, priorH!);
 
                         int added = 0;
                         for (int k = startIndex; k < seqTokens.Count; k++)
@@ -282,26 +265,22 @@ namespace LLama.Speculative
                             if (pos < 0)
                                 continue;
 
-                            int idx = NativeApi.llama_batch_ext_add_token(draftExtPtr, seqId, seqTokens[k].Token);
+                            int idx = draftBatchExt.AddToken((LLamaSeqId)seqId, (LLamaToken)seqTokens[k].Token);
                             if (idx < 0)
                                 throw new RuntimeError($"llama_batch_ext_add_token failed with code {idx}.");
 
-                            NativeApi.llama_batch_ext_set_embd_state_row(draftExtPtr, idx, stateRow);
-                            NativeApi.llama_batch_ext_set_pos(draftExtPtr, idx, ref pos);
-                            NativeApi.llama_batch_ext_set_output_logits(draftExtPtr, idx, false);
+                            draftBatchExt.SetStateEmbeddingRow(idx, stateRow);
+                            draftBatchExt.SetPosition(idx, pos);
+                            draftBatchExt.SetOutputLogits(idx, false);
                             added++;
                         }
 
                         if (added > 0)
-                        {
-                            int rc = NativeApi.llama_process(draftPtr, LLamaProcessType.Decode, draftExtPtr);
-                            if (rc != 0)
-                                throw new LLamaDecodeError((DecodeResult)rc);
-                        }
+                            ProcessExtOrThrow(_draftContext, draftBatchExt);
                     }
                     else
                     {
-                        // Host path: pin priorH if needed; target host embeddings remain valid until next target decode.
+                        // Host path: pin priorH across Process in case native batch retains pointer until decode.
                         var priorHandle = hasPriorH ? GCHandle.Alloc(priorH, GCHandleType.Pinned) : default;
                         try
                         {
@@ -312,30 +291,25 @@ namespace LLama.Speculative
                                 if (pos < 0)
                                     continue;
 
-                                IntPtr statePtr = (k == 0)
-                                    ? priorHandle.AddrOfPinnedObject()
-                                    : NativeApi.llama_get_embeddings_nextn_ith(targetPtr, seqTokens[k - 1].BatchRow);
+                                ReadOnlySpan<float> state = (k == 0)
+                                    ? priorH!.AsSpan(0, _nEmbdNextn)
+                                    : _targetContext.GetEmbeddingsNextnIth(seqTokens[k - 1].BatchRow);
 
-                                if (statePtr == IntPtr.Zero)
+                                if (state.IsEmpty)
                                     continue;
 
-                                int idx = NativeApi.llama_batch_ext_add_token(draftExtPtr, seqId, seqTokens[k].Token);
+                                int idx = draftBatchExt.AddToken((LLamaSeqId)seqId, (LLamaToken)seqTokens[k].Token);
                                 if (idx < 0)
                                     throw new RuntimeError($"llama_batch_ext_add_token failed with code {idx}.");
 
-                                var embd = new LLamaEmbd { data = statePtr, n_rows = 1, n_embd = (nuint)_nEmbdNextn };
-                                NativeApi.llama_batch_ext_set_embd_state(draftExtPtr, idx, embd);
-                                NativeApi.llama_batch_ext_set_pos(draftExtPtr, idx, ref pos);
-                                NativeApi.llama_batch_ext_set_output_logits(draftExtPtr, idx, false);
+                                draftBatchExt.SetStateEmbedding(idx, state.Slice(0, _nEmbdNextn));
+                                draftBatchExt.SetPosition(idx, pos);
+                                draftBatchExt.SetOutputLogits(idx, false);
                                 added++;
                             }
 
                             if (added > 0)
-                            {
-                                int rc = NativeApi.llama_process(draftPtr, LLamaProcessType.Decode, draftExtPtr);
-                                if (rc != 0)
-                                    throw new LLamaDecodeError((DecodeResult)rc);
-                            }
+                                ProcessExtOrThrow(_draftContext, draftBatchExt);
                         }
                         finally
                         {
@@ -347,7 +321,7 @@ namespace LLama.Speculative
 
                 // Store the final token's h_nextn so the next generated base token can draft immediately.
                 int lastRow = seqTokens[seqTokens.Count - 1].BatchRow;
-                CaptureTargetNextnRow(targetPtr, lastRow, seqId);
+                CaptureTargetNextnRow(lastRow, seqId);
             }
         }
 
@@ -409,23 +383,20 @@ namespace LLama.Speculative
 
         private LlamaSpeculativeResult DecodeSequenceDraftSimple(int seqId, LLamaToken baseToken, int basePos)
         {
-            IntPtr targetPtr = _targetContext.DangerousGetHandle();
-            IntPtr draftPtr = _draftContext.DangerousGetHandle();
-
             int budget = Math.Min(_draftTokens, Math.Max(0, _targetCtxSeq - basePos - 1));
             if (budget == 0)
-                return DecodeSingleTokenFallback(targetPtr, seqId, baseToken, basePos, syncDraft: true);
+                return DecodeSingleTokenFallback(seqId, baseToken, basePos, syncDraft: true);
 
             // Snapshot recurrent/hybrid states if automatic n_rs_seq rollback is not enabled.
             uint targetSnapFlags = 0;
             int targetSnapLen = 0;
             bool hasTargetSnap = _targetNeedsStateRollback &&
-                CapturePartialState(targetPtr, seqId, ref _targetSnapshotBuffer, out targetSnapLen, out targetSnapFlags);
+                CapturePartialState(_targetContext, seqId, ref _targetSnapshotBuffer, out targetSnapLen, out targetSnapFlags);
 
             uint draftSnapFlags = 0;
             int draftSnapLen = 0;
             bool hasDraftSnap = _draftNeedsStateRollback &&
-                CapturePartialState(draftPtr, seqId, ref _draftSnapshotBuffer, out draftSnapLen, out draftSnapFlags);
+                CapturePartialState(_draftContext, seqId, ref _draftSnapshotBuffer, out draftSnapLen, out draftSnapFlags);
 
             // 1. Autoregressive drafting on ctx_dft starting from (baseToken @ basePos).
             var draftProposed = new LLamaToken[budget];
@@ -434,7 +405,7 @@ namespace LLama.Speculative
             {
                 _draftBatch.Clear();
                 _draftBatch.Add(current, basePos + k, (LLamaSeqId)seqId, logits: true);
-                DecodeBatchOrThrow(draftPtr, _draftBatch);
+                DecodeBatchOrThrow(_draftContext, _draftBatch);
 
                 current = _draftSampler.Sample(_draftContext, 0);
                 draftProposed[k] = current;
@@ -446,7 +417,7 @@ namespace LLama.Speculative
             for (int k = 0; k < budget; k++)
                 _verifyBatch.Add(draftProposed[k], basePos + 1 + k, (LLamaSeqId)seqId, logits: true);
 
-            DecodeBatchOrThrow(targetPtr, _verifyBatch);
+            DecodeBatchOrThrow(_targetContext, _verifyBatch);
 
             // 3. Greedy verification against target logits.
             var accepted = new LLamaToken[budget + 1];
@@ -473,7 +444,7 @@ namespace LLama.Speculative
             if (acceptedDrafts < budget)
             {
                 RollbackSequence(
-                    targetPtr,
+                    _targetContext,
                     seqId,
                     targetKeepEnd,
                     hasTargetSnap ? _targetSnapshotBuffer : null,
@@ -491,13 +462,13 @@ namespace LLama.Speculative
                 // Draft evaluated up to basePos + budget - 1; feed the last accepted draft token at basePos + budget.
                 _draftBatch.Clear();
                 _draftBatch.Add(draftProposed[budget - 1], basePos + budget, (LLamaSeqId)seqId, logits: false);
-                DecodeBatchOrThrow(draftPtr, _draftBatch);
+                DecodeBatchOrThrow(_draftContext, _draftBatch);
             }
             else
             {
                 // Draft evaluated up to basePos + budget - 1; purge rejected suffix [basePos + acceptedDrafts + 1, inf).
                 RollbackSequence(
-                    draftPtr,
+                    _draftContext,
                     seqId,
                     targetKeepEnd,
                     hasDraftSnap ? _draftSnapshotBuffer : null,
@@ -514,24 +485,21 @@ namespace LLama.Speculative
 
         private LlamaSpeculativeResult DecodeSequenceMtp(int seqId, LLamaToken baseToken, int basePos)
         {
-            IntPtr targetPtr = _targetContext.DangerousGetHandle();
-            IntPtr draftPtr = _draftContext.DangerousGetHandle();
-            IntPtr draftExtPtr = _draftBatchExt!.DangerousGetHandle();
-
+            var draftBatchExt = _draftBatchExt!;
             int budget = Math.Min(_draftTokens, Math.Max(0, _targetCtxSeq - basePos - 1));
 
             // Cold start or context boundary: decode baseToken normally, capture h_nextn, and return 1 token.
             if (budget == 0 || basePos <= 0 || !_pendingH.TryGetValue(seqId, out var pendingState))
             {
-                var fallback = DecodeSingleTokenFallback(targetPtr, seqId, baseToken, basePos, syncDraft: false);
-                CaptureTargetNextnRow(targetPtr, 0, seqId);
+                var fallback = DecodeSingleTokenFallback(seqId, baseToken, basePos, syncDraft: false);
+                CaptureTargetNextnRow(0, seqId);
                 return fallback;
             }
 
             uint targetSnapFlags = 0;
             int targetSnapLen = 0;
             bool hasTargetSnap = _targetNeedsStateRollback &&
-                CapturePartialState(targetPtr, seqId, ref _targetSnapshotBuffer, out targetSnapLen, out targetSnapFlags);
+                CapturePartialState(_targetContext, seqId, ref _targetSnapshotBuffer, out targetSnapLen, out targetSnapFlags);
 
             // 1. Draft `budget` tokens via MTP head(s) using pendingState (from basePos - 1) and chained draft states.
             var draftProposed = new LLamaToken[budget];
@@ -542,53 +510,53 @@ namespace LLama.Speculative
                 for (int k = 0; k < budget; k++)
                 {
                     int headOffset = Math.Min(k, _nLayerNextn - 1);
-                    NativeApi.llama_set_nextn_layer_offset(draftPtr, headOffset);
+                    _draftContext.SetNextnLayerOffset(headOffset);
 
                     LLamaToken inputToken = (k == 0) ? baseToken : draftProposed[k - 1];
                     int pos = draftBasePos + k;
 
-                    _draftBatchExt.Clear();
-                    int idx = NativeApi.llama_batch_ext_add_token(draftExtPtr, seqId, (int)inputToken);
+                    draftBatchExt.Clear();
+                    int idx = draftBatchExt.AddToken((LLamaSeqId)seqId, inputToken);
                     if (idx < 0)
                         throw new RuntimeError($"llama_batch_ext_add_token failed with code {idx}.");
 
-                    NativeApi.llama_batch_ext_set_pos(draftExtPtr, idx, ref pos);
-                    NativeApi.llama_batch_ext_set_output_logits(draftExtPtr, idx, true);
+                    draftBatchExt.SetPosition(idx, pos);
+                    draftBatchExt.SetOutputLogits(idx, true);
 
                     if (k == 0)
                     {
                         if (_useDeviceStateRows)
                         {
                             int scratchRow = _targetBatchSize + seqId;
-                            NativeApi.llama_set_ctx_state_src(draftPtr, targetPtr);
-                            UploadDeviceNextnRow(targetPtr, scratchRow, pendingState);
-                            NativeApi.llama_batch_ext_set_embd_state_row(draftExtPtr, idx, scratchRow);
-                            ProcessExtOrThrow(draftPtr, draftExtPtr);
+                            _draftContext.SetStateSourceContext(_targetContext);
+                            UploadDeviceNextnRow(scratchRow, pendingState);
+                            draftBatchExt.SetStateEmbeddingRow(idx, scratchRow);
+                            ProcessExtOrThrow(_draftContext, draftBatchExt);
                         }
                         else
                         {
-                            ProcessExtWithHostStateOrThrow(draftPtr, draftExtPtr, idx, pendingState);
+                            ProcessExtWithHostStateOrThrow(draftBatchExt, idx, pendingState);
                         }
                     }
                     else
                     {
                         if (_useDraftDeviceStateRows)
                         {
-                            NativeApi.llama_set_ctx_state_src(draftPtr, draftPtr);
-                            NativeApi.llama_batch_ext_set_embd_state_row(draftExtPtr, idx, 0);
-                            ProcessExtOrThrow(draftPtr, draftExtPtr);
+                            _draftContext.SetStateSourceContext(_draftContext);
+                            draftBatchExt.SetStateEmbeddingRow(idx, 0);
+                            ProcessExtOrThrow(_draftContext, draftBatchExt);
                         }
                         else
                         {
                             // Read previous step's host h_nextn from ctx_dft into scratch buffer before next decode overwrites it.
-                            IntPtr prevDraftH = NativeApi.llama_get_embeddings_nextn_ith(draftPtr, 0);
-                            if (prevDraftH == IntPtr.Zero)
+                            var prevDraftH = _draftContext.GetEmbeddingsNextnIth(0);
+                            if (prevDraftH.IsEmpty)
                             {
                                 budget = k;
                                 break;
                             }
-                            Marshal.Copy(prevDraftH, _scratchH, 0, _nEmbdNextn);
-                            ProcessExtWithHostStateOrThrow(draftPtr, draftExtPtr, idx, _scratchH);
+                            prevDraftH.Slice(0, _nEmbdNextn).CopyTo(_scratchH);
+                            ProcessExtWithHostStateOrThrow(draftBatchExt, idx, _scratchH);
                         }
                     }
 
@@ -597,9 +565,9 @@ namespace LLama.Speculative
             }
             finally
             {
-                NativeApi.llama_set_nextn_layer_offset(draftPtr, 0);
+                _draftContext.SetNextnLayerOffset(0);
                 if (_useDeviceStateRows)
-                    NativeApi.llama_set_ctx_state_src(draftPtr, targetPtr);
+                    _draftContext.SetStateSourceContext(_targetContext);
             }
 
             // 2. Verify [baseToken @ basePos, draftProposed[0..budget-1] @ basePos+1..basePos+budget] on target context.
@@ -608,7 +576,7 @@ namespace LLama.Speculative
             for (int k = 0; k < budget; k++)
                 _verifyBatch.Add(draftProposed[k], basePos + 1 + k, (LLamaSeqId)seqId, logits: true);
 
-            DecodeBatchOrThrow(targetPtr, _verifyBatch);
+            DecodeBatchOrThrow(_targetContext, _verifyBatch);
 
             // 3. Greedy verification against target logits.
             var accepted = new LLamaToken[budget + 1];
@@ -631,53 +599,51 @@ namespace LLama.Speculative
             int totalCount = acceptedDrafts + 1;
 
             // 4. Capture the true target h_nextn at the last kept target batch row (= acceptedDrafts) for the next burst.
-            CaptureTargetNextnRow(targetPtr, acceptedDrafts, seqId);
+            CaptureTargetNextnRow(acceptedDrafts, seqId);
 
             // 5. Sync MTP draft KV cache: purge speculative entries at [basePos, inf) and replay accepted drafts using true target h_nextn rows [0 .. acceptedDrafts - 1].
-            IntPtr draftMem = NativeMethods.llama_get_memory(draftPtr);
-            NativeMethods.llama_memory_seq_rm(draftMem, seqId, basePos, -1);
+            _draftContext.MemorySequenceRemove((LLamaSeqId)seqId, basePos, -1);
 
             if (acceptedDrafts > 0)
             {
-                _draftBatchExt.Clear();
+                draftBatchExt.Clear();
                 if (_useDeviceStateRows)
                 {
-                    NativeApi.llama_set_ctx_state_src(draftPtr, targetPtr);
+                    _draftContext.SetStateSourceContext(_targetContext);
                     for (int k = 0; k < acceptedDrafts; k++)
                     {
                         int pos = basePos + k;
-                        int idx = NativeApi.llama_batch_ext_add_token(draftExtPtr, seqId, (int)draftProposed[k]);
+                        int idx = draftBatchExt.AddToken((LLamaSeqId)seqId, draftProposed[k]);
                         if (idx < 0)
                             throw new RuntimeError($"llama_batch_ext_add_token failed with code {idx}.");
 
-                        NativeApi.llama_batch_ext_set_embd_state_row(draftExtPtr, idx, k);
-                        NativeApi.llama_batch_ext_set_pos(draftExtPtr, idx, ref pos);
-                        NativeApi.llama_batch_ext_set_output_logits(draftExtPtr, idx, false);
+                        draftBatchExt.SetStateEmbeddingRow(idx, k);
+                        draftBatchExt.SetPosition(idx, pos);
+                        draftBatchExt.SetOutputLogits(idx, false);
                     }
-                    ProcessExtOrThrow(draftPtr, draftExtPtr);
+                    ProcessExtOrThrow(_draftContext, draftBatchExt);
                 }
                 else
                 {
                     int added = 0;
                     for (int k = 0; k < acceptedDrafts; k++)
                     {
-                        IntPtr trueStatePtr = NativeApi.llama_get_embeddings_nextn_ith(targetPtr, k);
-                        if (trueStatePtr == IntPtr.Zero)
+                        var trueState = _targetContext.GetEmbeddingsNextnIth(k);
+                        if (trueState.IsEmpty)
                             continue;
 
                         int pos = basePos + k;
-                        int idx = NativeApi.llama_batch_ext_add_token(draftExtPtr, seqId, (int)draftProposed[k]);
+                        int idx = draftBatchExt.AddToken((LLamaSeqId)seqId, draftProposed[k]);
                         if (idx < 0)
                             throw new RuntimeError($"llama_batch_ext_add_token failed with code {idx}.");
 
-                        var embd = new LLamaEmbd { data = trueStatePtr, n_rows = 1, n_embd = (nuint)_nEmbdNextn };
-                        NativeApi.llama_batch_ext_set_embd_state(draftExtPtr, idx, embd);
-                        NativeApi.llama_batch_ext_set_pos(draftExtPtr, idx, ref pos);
-                        NativeApi.llama_batch_ext_set_output_logits(draftExtPtr, idx, false);
+                        draftBatchExt.SetStateEmbedding(idx, trueState.Slice(0, _nEmbdNextn));
+                        draftBatchExt.SetPosition(idx, pos);
+                        draftBatchExt.SetOutputLogits(idx, false);
                         added++;
                     }
                     if (added > 0)
-                        ProcessExtOrThrow(draftPtr, draftExtPtr);
+                        ProcessExtOrThrow(_draftContext, draftBatchExt);
                 }
             }
 
@@ -685,7 +651,7 @@ namespace LLama.Speculative
             if (acceptedDrafts < budget)
             {
                 RollbackSequence(
-                    targetPtr,
+                    _targetContext,
                     seqId,
                     basePos + acceptedDrafts + 1,
                     hasTargetSnap ? _targetSnapshotBuffer : null,
@@ -701,7 +667,6 @@ namespace LLama.Speculative
         }
 
         private LlamaSpeculativeResult DecodeSingleTokenFallback(
-            IntPtr targetPtr,
             int seqId,
             LLamaToken baseToken,
             int basePos,
@@ -709,13 +674,13 @@ namespace LLama.Speculative
         {
             _verifyBatch.Clear();
             _verifyBatch.Add(baseToken, basePos, (LLamaSeqId)seqId, logits: true);
-            DecodeBatchOrThrow(targetPtr, _verifyBatch);
+            DecodeBatchOrThrow(_targetContext, _verifyBatch);
 
             if (syncDraft)
             {
                 _draftBatch.Clear();
                 _draftBatch.Add(baseToken, basePos, (LLamaSeqId)seqId, logits: false);
-                DecodeBatchOrThrow(_draftContext.DangerousGetHandle(), _draftBatch);
+                DecodeBatchOrThrow(_draftContext, _draftBatch);
             }
 
             LLamaToken sampled = _targetSampler.Sample(_targetContext, 0);
@@ -723,7 +688,7 @@ namespace LLama.Speculative
         }
 
         private void RollbackSequence(
-            IntPtr ctxPtr,
+            SafeLLamaContextHandle ctx,
             int seqId,
             int removeFromPos,
             byte[]? preVerifySnapshot,
@@ -734,7 +699,7 @@ namespace LLama.Speculative
             LLamaToken[] draftProposed,
             int acceptedDrafts)
         {
-            IntPtr mem = NativeMethods.llama_get_memory(ctxPtr);
+            IntPtr mem = NativeMethods.llama_get_memory(ctx);
             if (NativeMethods.llama_memory_seq_rm(mem, seqId, removeFromPos, -1))
                 return;
 
@@ -742,7 +707,7 @@ namespace LLama.Speculative
             // Restore pre-verify state snapshot and replay only the accepted prefix to prevent positional collisions.
             if (preVerifySnapshot != null && preVerifySnapshotLength > 0)
             {
-                RestorePartialState(ctxPtr, seqId, preVerifySnapshot, preVerifySnapshotLength, snapshotFlags);
+                RestorePartialState(ctx, seqId, preVerifySnapshot, preVerifySnapshotLength, snapshotFlags);
                 NativeMethods.llama_memory_seq_rm(mem, seqId, basePos, -1);
 
                 var replay = new LLamaBatch();
@@ -750,7 +715,7 @@ namespace LLama.Speculative
                 for (int k = 0; k < acceptedDrafts; k++)
                     replay.Add(draftProposed[k], basePos + 1 + k, (LLamaSeqId)seqId, logits: false);
 
-                DecodeBatchOrThrow(ctxPtr, replay);
+                DecodeBatchOrThrow(ctx, replay);
                 return;
             }
 
@@ -759,7 +724,7 @@ namespace LLama.Speculative
                 "For recurrent or hybrid models, set RecurrentRollbackSnapshots (n_rs_seq) > 0 in context parameters.");
         }
 
-        private void CaptureTargetNextnRow(IntPtr targetPtr, int row, int seqId)
+        private void CaptureTargetNextnRow(int row, int seqId)
         {
             if (!_pendingH.TryGetValue(seqId, out var buffer))
             {
@@ -769,55 +734,34 @@ namespace LLama.Speculative
 
             if (_useDeviceStateRows)
             {
-                var pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-                try
-                {
-                    if (!NativeApi.llama_get_embeddings_nextn_rows(targetPtr, row, 1, pin.AddrOfPinnedObject()))
-                        throw new RuntimeError($"Failed to copy h_nextn row {row} from target device buffer.");
-                }
-                finally
-                {
-                    pin.Free();
-                }
+                if (!_targetContext.GetEmbeddingsNextnRows(row, 1, buffer))
+                    throw new RuntimeError($"Failed to copy h_nextn row {row} from target device buffer.");
             }
             else
             {
-                IntPtr hostPtr = NativeApi.llama_get_embeddings_nextn_ith(targetPtr, row);
-                if (hostPtr == IntPtr.Zero)
+                var hostState = _targetContext.GetEmbeddingsNextnIth(row);
+                if (hostState.IsEmpty)
                     throw new RuntimeError($"Failed to retrieve host h_nextn embedding for row {row}.");
-                Marshal.Copy(hostPtr, buffer, 0, _nEmbdNextn);
+                hostState.Slice(0, _nEmbdNextn).CopyTo(buffer);
             }
         }
 
-        private void UploadDeviceNextnRow(IntPtr targetPtr, int row, float[] data)
+        private void UploadDeviceNextnRow(int row, float[] data)
         {
-            var pin = GCHandle.Alloc(data, GCHandleType.Pinned);
-            try
-            {
-                if (!NativeApi.llama_set_embeddings_nextn_rows(targetPtr, row, 1, pin.AddrOfPinnedObject()))
-                    throw new RuntimeError($"Failed to upload h_nextn state to target device row {row}.");
-            }
-            finally
-            {
-                pin.Free();
-            }
+            if (!_targetContext.SetEmbeddingsNextnRows(row, 1, data))
+                throw new RuntimeError($"Failed to upload h_nextn state to target device row {row}.");
         }
 
-        private void ProcessExtWithHostStateOrThrow(IntPtr draftPtr, IntPtr draftExtPtr, int idx, float[] stateData)
+        private void ProcessExtWithHostStateOrThrow(SafeLLamaBatchExtHandle draftBatchExt, int idx, float[] stateData)
         {
+            // Pin across Process in case native llama_batch_ext retains the host pointer until llama_process runs.
             var pin = GCHandle.Alloc(stateData, GCHandleType.Pinned);
             try
             {
-                var embd = new LLamaEmbd
-                {
-                    data = pin.AddrOfPinnedObject(),
-                    n_rows = 1,
-                    n_embd = (nuint)_nEmbdNextn
-                };
-                if (!NativeApi.llama_batch_ext_set_embd_state(draftExtPtr, idx, embd))
+                if (!draftBatchExt.SetStateEmbedding(idx, stateData.AsSpan(0, _nEmbdNextn)))
                     throw new RuntimeError("MTP draft context rejected host state embedding.");
 
-                ProcessExtOrThrow(draftPtr, draftExtPtr);
+                ProcessExtOrThrow(_draftContext, draftBatchExt);
             }
             finally
             {
@@ -825,23 +769,22 @@ namespace LLama.Speculative
             }
         }
 
-        private static void ProcessExtOrThrow(IntPtr ctxPtr, IntPtr batchExtPtr)
+        private static void ProcessExtOrThrow(SafeLLamaContextHandle ctx, SafeLLamaBatchExtHandle batchExt)
         {
-            int rc = NativeApi.llama_process(ctxPtr, LLamaProcessType.Decode, batchExtPtr);
-            if (rc != 0)
-                throw new LLamaDecodeError((DecodeResult)rc);
+            var rc = ctx.Process(batchExt, LLamaProcessType.Decode);
+            if (rc != DecodeResult.Ok)
+                throw new LLamaDecodeError(rc);
         }
 
-        private static void DecodeBatchOrThrow(IntPtr ctxPtr, LLamaBatch batch)
+        private static void DecodeBatchOrThrow(SafeLLamaContextHandle ctx, LLamaBatch batch)
         {
-            using var pin = batch.ToNativeBatch(out var nativeBatch);
-            int rc = NativeMethods.llama_decode(ctxPtr, nativeBatch);
-            if (rc != 0)
-                throw new LLamaDecodeError((DecodeResult)rc);
+            var rc = ctx.Decode(batch);
+            if (rc != DecodeResult.Ok)
+                throw new LLamaDecodeError(rc);
         }
 
         private static bool CapturePartialState(
-            IntPtr ctxPtr,
+            SafeLLamaContextHandle ctx,
             int seqId,
             ref byte[]? buffer,
             out int length,
@@ -851,11 +794,11 @@ namespace LLama.Speculative
 
             // Prefer on-device partial snapshot for speed; fall back to host partial snapshot.
             usedFlags = StateSeqFlagPartialOnly | StateSeqFlagOnDevice;
-            nuint size = NativeMethods.llama_state_seq_get_size_ext(ctxPtr, seqId, usedFlags);
+            nuint size = NativeMethods.llama_state_seq_get_size_ext(ctx, seqId, usedFlags);
             if (size == 0)
             {
                 usedFlags = StateSeqFlagPartialOnly;
-                size = NativeMethods.llama_state_seq_get_size_ext(ctxPtr, seqId, usedFlags);
+                size = NativeMethods.llama_state_seq_get_size_ext(ctx, seqId, usedFlags);
             }
             if (size == 0)
                 return false;
@@ -867,7 +810,7 @@ namespace LLama.Speculative
             var pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
             try
             {
-                nuint copied = NativeMethods.llama_state_seq_get_data_ext(ctxPtr, pin.AddrOfPinnedObject(), size, seqId, usedFlags);
+                nuint copied = NativeMethods.llama_state_seq_get_data_ext(ctx, pin.AddrOfPinnedObject(), size, seqId, usedFlags);
                 if (copied == 0)
                     return false;
 
@@ -880,13 +823,13 @@ namespace LLama.Speculative
             }
         }
 
-        private static void RestorePartialState(IntPtr ctxPtr, int seqId, byte[] snapshot, int snapshotLength, uint flags)
+        private static void RestorePartialState(SafeLLamaContextHandle ctx, int seqId, byte[] snapshot, int snapshotLength, uint flags)
         {
             var pin = GCHandle.Alloc(snapshot, GCHandleType.Pinned);
             try
             {
                 nuint restored = NativeMethods.llama_state_seq_set_data_ext(
-                    ctxPtr,
+                    ctx,
                     pin.AddrOfPinnedObject(),
                     (nuint)snapshotLength,
                     seqId,
@@ -971,39 +914,23 @@ namespace LLama.Speculative
         private static class NativeMethods
         {
             [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern IntPtr llama_get_model(IntPtr ctx);
+            public static extern uint llama_n_ctx_seq(SafeLLamaContextHandle ctx);
 
             [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern uint llama_n_batch(IntPtr ctx);
+            public static extern IntPtr llama_get_memory(SafeLLamaContextHandle ctx);
 
             [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern uint llama_n_ctx_seq(IntPtr ctx);
-
-            [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern int llama_model_n_embd_out(IntPtr model);
-
-            [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            [return: MarshalAs(UnmanagedType.I1)]
-            public static extern bool llama_model_is_recurrent(IntPtr model);
-
-            [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern IntPtr llama_get_memory(IntPtr ctx);
-
-            [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            [return: MarshalAs(UnmanagedType.I1)]
+            [return: MarshalAs(UnmanagedType.U1)]
             public static extern bool llama_memory_seq_rm(IntPtr mem, int seq_id, int p0, int p1);
 
             [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern int llama_decode(IntPtr ctx, LLamaNativeBatch batch);
+            public static extern nuint llama_state_seq_get_size_ext(SafeLLamaContextHandle ctx, int seq_id, uint flags);
 
             [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern nuint llama_state_seq_get_size_ext(IntPtr ctx, int seq_id, uint flags);
+            public static extern nuint llama_state_seq_get_data_ext(SafeLLamaContextHandle ctx, IntPtr dst, nuint size, int seq_id, uint flags);
 
             [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern nuint llama_state_seq_get_data_ext(IntPtr ctx, IntPtr dst, nuint size, int seq_id, uint flags);
-
-            [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
-            public static extern nuint llama_state_seq_set_data_ext(IntPtr ctx, IntPtr src, nuint size, int dest_seq_id, uint flags);
+            public static extern nuint llama_state_seq_set_data_ext(SafeLLamaContextHandle ctx, IntPtr src, nuint size, int dest_seq_id, uint flags);
         }
     }
 }

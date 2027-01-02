@@ -124,9 +124,9 @@ namespace LLama.Examples.Examples
                 // MTP AUTO-DETECT (works for both bundled MTP in targetWeights and split MTP in draftWeights)
                 if (useMtp)
                 {
-                    detectedMtpHeads = NativeApi.llama_model_n_layer_nextn((draftWeights ?? targetWeights).NativeHandle.DangerousGetHandle());
+                    detectedMtpHeads = (draftWeights ?? targetWeights).NativeHandle.LayerCountMtp;
                     if (detectedMtpHeads <= 0 && draftWeights != null)
-                        detectedMtpHeads = NativeApi.llama_model_n_layer_nextn(targetWeights.NativeHandle.DangerousGetHandle());
+                        detectedMtpHeads = targetWeights.NativeHandle.LayerCountMtp;
 
                     if (detectedMtpHeads <= 0)
                     {
