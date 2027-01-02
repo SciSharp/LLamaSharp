@@ -5,6 +5,16 @@ namespace LLama.Unittest;
 public class SpanNormalizationExtensionsTests
 {
     [Fact]
+    public void MaxAbsoluteNormalizationPreservesSignsWhenLargestMagnitudeIsNegative()
+    {
+        var vector = new[] { -4f, 2f, 0f };
+
+        vector.MaxAbsoluteNormalization();
+
+        Assert.Equal(new[] { -32760f, 16380f, 0f }, vector);
+    }
+
+    [Fact]
     public void PNormalizationP1WithNegativeValues()
     {
         var vector = new[] { 1f, -1f, 2f, -4f };

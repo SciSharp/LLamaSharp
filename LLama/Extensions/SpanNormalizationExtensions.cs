@@ -26,7 +26,7 @@ public static class SpanNormalizationExtensions
     /// <returns>The same span</returns>
     public static Span<float> MaxAbsoluteNormalization(this Span<float> vector)
     {
-        var maxAbs = TensorPrimitives.MaxMagnitude(vector);
+        var maxAbs = MathF.Abs(TensorPrimitives.MaxMagnitude(vector));
         if (maxAbs == 0)
             return vector;
 
