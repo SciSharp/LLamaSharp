@@ -136,7 +136,7 @@ namespace LLama.Common
 
         /// <inheritdoc />
         [JsonIgnore]
-        public IntPtr CtxOther { get; set; } = IntPtr.Zero;
+        public SafeLLamaContextHandle? CtxOther { get; set; }
 
         /// <summary>
         /// `Encoding` cannot be directly JSON serialized, instead store the name as a string which can

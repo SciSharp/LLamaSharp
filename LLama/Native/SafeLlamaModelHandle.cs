@@ -36,6 +36,30 @@ namespace LLama.Native
         public int EmbeddingSize => llama_model_n_embd(this);
 
         /// <summary>
+        /// Dimension of output embedding vectors
+        /// </summary>
+        public int EmbeddingSizeOut => llama_model_n_embd_out(this);
+
+        /// <summary>
+        /// Gets the width (number of floats per row) of the NextN hidden-state embeddings expected by the model's MTP head.
+        /// Falls back to <see cref="EmbeddingSizeOut"/> on native binaries that predate <c>llama_model_n_embd_nextn</c>.
+        /// </summary>
+        public int NextnEmbeddingSize
+        {
+            get
+            {
+                try
+                {
+                    return llama_model_n_embd_nextn(this);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    return llama_model_n_embd_out(this);
+                }
+            }
+        }
+
+        /// <summary>
         /// Get the size of this model in bytes
         /// </summary>
         public ulong SizeInBytes => llama_model_size(this);
@@ -84,7 +108,36 @@ namespace LLama.Native
         /// Returns true if the model is recurrent (like Mamba, RWKV, etc.)
         /// </summary>
         public bool IsRecurrent => llama_model_is_recurrent(this);
-        
+
+        /// <summary>
+        /// Returns true if the model uses a hybrid architecture (mixing attention and recurrent layers, e.g. Gated DeltaNet)
+        /// </summary>
+        public bool IsHybrid => llama_model_is_hybrid(this);
+
+        /// <summary>
+        /// Gets the DFlash2 selector top-k candidate count per block position (0 if unsupported)
+        /// </summary>
+        public int DFlashSelectorTopK => llama_model_dflash_selector_top_k(this);
+
+        /// <summary>
+        /// Gets the target-model layer indices required by a draft model (empty if none)
+        /// </summary>
+        public ReadOnlySpan<int> TargetLayerIds
+        {
+            get
+            {
+                unsafe
+                {
+                    var count = checked((int)llama_model_target_layer_ids_n(this));
+                    if (count <= 0)
+                        return ReadOnlySpan<int>.Empty;
+
+                    var ptr = llama_model_target_layer_ids(this);
+                    return ptr == null ? ReadOnlySpan<int>.Empty : new ReadOnlySpan<int>(ptr, count);
+                }
+            }
+        }
+
         /// <summary>
         /// Returns true if the model is diffusion based (like LLaDA , Dream etc )  
         /// </summary>
@@ -393,6 +446,9 @@ namespace LLama.Native
         [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int llama_model_n_embd_out(SafeLlamaModelHandle model);
 
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int llama_model_n_embd_nextn(SafeLlamaModelHandle model);
+
         /// <summary>
         /// Get the number of layers in this model
         /// </summary>
@@ -512,6 +568,19 @@ namespace LLama.Native
         [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.U1)]
         private static extern bool llama_model_is_recurrent(SafeLlamaModelHandle model);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool llama_model_is_hybrid(SafeLlamaModelHandle model);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int llama_model_dflash_selector_top_k(SafeLlamaModelHandle model);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe int* llama_model_target_layer_ids(SafeLlamaModelHandle model);
+
+        [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern uint llama_model_target_layer_ids_n(SafeLlamaModelHandle model);
 
         [DllImport(NativeApi.libraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.U1)]
