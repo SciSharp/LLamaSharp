@@ -72,7 +72,17 @@ namespace LLama.Extensions
             if (@params.KVUnified.HasValue)
                 result.kv_unified = @params.KVUnified.Value;
 
-            result.ctx_other = IntPtr.Zero;
+            if (@params.CtxOther is { } ctxOther)
+            {
+                if (ctxOther.IsInvalid || ctxOther.IsClosed)
+                    throw new ObjectDisposedException(nameof(IContextParams.CtxOther), "CtxOther context handle must be valid and open.");
+
+                result.ctx_other = ctxOther.DangerousGetHandle();
+            }
+            else
+            {
+                result.ctx_other = IntPtr.Zero;
+            }
         }
 
         private static int Threads(int? value)
